@@ -576,6 +576,10 @@ expect_contains "中間報告: ツール出力だけで画面に出ていない�
 expect_contains "中間報告: タイマーが動いていない会話ではそのことを画面に出す" "タイマーがこの会話で動いていない" "$OUT"
 expect_absent "中間報告: 見張りが配布元どおりなら点検の知らせは出さない" "配布元と違う" "$OUT"
 pg_log c1 1; OUT=$(pg_pre c1); expect_empty "中間報告: 画面に出した記録があれば間隔内は重ねて出さない" "$OUT" "$?"
+pg_log c2 1; grep -v 見積 "$PG/c2.jsonl" > "$PG/c3.jsonl"   # 見積の行が、読む範囲（記録の末尾）から流れた会話
+OUT=$(pg_pre c3); expect_empty "中間報告: 見積がどこにも無ければ既定の 300 秒まで出さない" "$OUT" "$?"
+printf '{"name":"x","est":5,"n":1,"start":0}' > "$PG/.claude/metering-state-c3.json"
+expect_contains "中間報告: 見積の行が流れても、計測が保存した見積の間隔（5 分なら 60 秒）で出す" "【進捗:" "$(pg_pre c3)"
 OUT=$(printf '{"prompt":"直して"}' | pg reset); expect_empty "見張りの点検: 配布元どおりなら発言時に何も出さない" "$OUT" "$?"
 echo "# 導入先だけの変更" >> "$PG/.claude/hooks/progress_report_gate.py"
 expect_contains "見張りの点検: 導入先だけの変更を発言のたびに画面へ出す" "hooks/progress_report_gate.py" "$(printf '{"prompt":"直して"}' | pg reset)"
