@@ -78,6 +78,8 @@ echo "✅ エージェント: $(ls "$KIT_DIR/03_ClaudeCode/agents/"*.md | wc -l 
 # Hooks
 cp "$KIT_DIR/03_ClaudeCode/hooks/"*.sh "$KIT_DIR/03_ClaudeCode/hooks/"*.py "$CLAUDE_DIR/hooks/"
 chmod +x "$CLAUDE_DIR/hooks/"*.sh "$CLAUDE_DIR/hooks/"*.py
+# 中間報告の見張りの控え。以後、配布元を通さない変更は画面に出る
+python3 "$CLAUDE_DIR/hooks/progress_report_gate.py" pin
 if [ -f "$CLAUDE_DIR/settings.json" ]; then
   echo "⚠ settings.json が既存。hooks / statusLine と、トークン節約の 3 キー（effortLevel=high / autoCompactWindow=200k / bashOutputMaxChars=12000）と env.CLAUDE_CODE_GOAL_CHECKIN_MINUTES=0を手動でマージしてください（参照: 03_ClaudeCode/hooks/settings.json）"
 else

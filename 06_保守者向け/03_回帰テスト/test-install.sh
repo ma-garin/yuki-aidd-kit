@@ -64,6 +64,7 @@ expect_file  "統括エージェント aidd-lead が ~/.claude/agents/ にある
 expect_nofile "エージェントは Codex（~/.agents/skills/）へは配らない" "$FAKE_HOME/.agents/skills/aidd-lead"
 HOOK_N=$(ls "$KIT_DIR"/03_ClaudeCode/hooks/*.sh "$KIT_DIR"/03_ClaudeCode/hooks/*.py | wc -l | tr -d " ")
 expect_count "hooks が全部配置される（リポジトリ実体から導出: $HOOK_N 個）" "$HOOK_N" "$(ls "$FAKE_HOME"/.claude/hooks/*.sh "$FAKE_HOME"/.claude/hooks/*.py | wc -l)"
+expect_file "中間報告の見張りの控えが作られる（以後、配布元を通さない変更を画面に出す）" "$FAKE_HOME/.claude/progress-report.pin"
 expect_file "秘密情報の判定部品 secret_patterns.py が ~/.claude/hooks/ に置かれる（block-destructive / pre-read-guard / pre-write-check が import する）" "$FAKE_HOME/.claude/hooks/secret_patterns.py"
 OUT=$(python3 "$KIT_DIR/03_ClaudeCode/hooks/secret_patterns.py" --check-consistency 2>&1); RC=$?
 expect_exit "secret_patterns.py --check-consistency が exit 0（秘密情報の規則が 4 か所と一致）" 0 "$RC"

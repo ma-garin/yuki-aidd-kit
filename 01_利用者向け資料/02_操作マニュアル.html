@@ -1857,6 +1857,8 @@ ECCはDAILYだけ使って、SwiftやDjango系はLIBRARY扱いにしてくださ
               <tr><td>reply-language（完了主張）</td><td><code>[reply-language] 完了主張の照合</code></td><td>完了と言った根拠（実行結果）を示すか、主張を外す</td></tr>
               <tr><td>reply-language（実測）</td><td><code>[reply-language] 応答の最後に実測が無い</code>／<code>予実が離れている</code></td><td>末尾に <code>見積: N分 / 実測</code> を書き、離れた原因を 1 行</td></tr>
               <tr><td>reply-language（日本語）</td><td><code>[reply-language] 最後の応答に日本語が無い</code></td><td>日本語で答え直す</td></tr>
+              <tr><td>中間報告の見張り（変更）</td><td><code>[progress-report] 中間報告の見張りが配布元と違う</code></td><td>自分で直した覚えが無ければ、キットの <code>install.sh</code> をもう一度実行して戻す</td></tr>
+              <tr><td>中間報告の見張り（タイマー）</td><td><code>[progress-report] 待ちの間のタイマーがこの会話で動いていない</code></td><td>会話を開き直す。開き直すまでは、次の操作の直前に報告の行が出る</td></tr>
               <tr><td>block-phase</td><td><code>第N工程の成果物は承認済みです</code>／<code>前工程が未承認のため … を書けません</code></td><td>承認を「未記入」に戻して再承認を取る／前工程の承認を先に取る</td></tr>
               <tr><td>block-gates</td><td><code>H-7: pytest / make test / verify-ui / lint はユーザーが要求した時のみ実行する</code></td><td>回してほしいときは「テストを回して」と頼む</td></tr>
             </tbody>
