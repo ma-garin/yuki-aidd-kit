@@ -645,8 +645,8 @@ OUT=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"次は S3 を進�
 expect_contains "UserPromptSubmit: 時刻は date の出力を転記し推測で書かない" "推測で書かない" "$(cg_ctx "$OUT")"
 { u_text "構成を直して"; a_text "直します。"; a_tool; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py")
-# #115 で見積なしは通知から deny に上がった（期待値を deny に追従。判定は厳しくなっている）
-expect_contains "応答に見積もり行が無いままツールを呼んだら deny（A-2）" "完了予定つきの見積が無い" "$(deny_reason "$OUT")"
+# weaken-ok: 2026-12-26 利用者指示「作業を止めさせなくても良い」「報告がないことが許せない」。deny をやめ画面に出す
+expect_contains "見積もり行が無いままツールを呼んだら AI に知らせる（A-2）" "完了予定つきの見積が無い" "$(ig_reason "$OUT")"
 { u_text "構成を直して"; a_text "見積: 3分（21:30 完了予定）"; a_tool; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py"); RC=$?
 expect_empty "完了予定つきの見積もり行があれば通知も deny もしない" "$OUT" "$RC"
@@ -666,10 +666,10 @@ OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py"); RC=$?
 expect_empty "同一 message.id で text と tool_use が別エントリでも、見積があれば通す" "$OUT" "$RC"
 { u_text "アイデアを複数出して"; ig_msg "見積：8分\\n\\n調べる。" m3; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py")
-expect_contains "分だけの見積（完了予定なし）は依然 deny" "完了予定つきの見積が無い" "$(deny_reason "$OUT")"
+expect_contains "分だけの見積（完了予定なし）は見積と数えない" "完了予定つきの見積が無い" "$(ig_reason "$OUT")"
 { u_text "アイデアを複数出して"; ig_msg "【見積：8分 | 開始:07:39 | タスク数：3】\\n\\n調べる。" m4; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py")
-expect_contains "終了時刻の無い計測行は見積として受けず deny" "完了予定つきの見積が無い" "$(deny_reason "$OUT")"
+expect_contains "終了時刻の無い計測行は見積と数えない" "完了予定つきの見積が無い" "$(ig_reason "$OUT")"
 # 2026-11-14 誤 deny の回帰: 新書式 `見積：3分（16:54）` を書いたのに Edit・Write・Bash が拒否された
 { u_text "構成を直して"; ig_msg "見積：3分（16:54）\\n\\n直す。" m5; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py"); RC=$?
@@ -682,13 +682,13 @@ OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py"); RC=$?
 expect_empty "従来書式 見積：3分（完了予定 16:54） も通す（後方互換）" "$OUT" "$RC"
 { u_text "構成を直して"; ig_msg "見積：3分\\n\\n直す。" m8; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py")
-expect_contains "時刻の無い 見積：3分 だけでは止める" "完了予定つきの見積が無い" "$(deny_reason "$OUT")"
-expect_contains "deny 理由に新書式を示す" "見積：N分（HH:MM）" "$(deny_reason "$OUT")"
+expect_contains "時刻の無い 見積：3分 は見積と数えない" "完了予定つきの見積が無い" "$(ig_reason "$OUT")"
+expect_contains "知らせる文に新書式を示す" "見積：N分（HH:MM）" "$(ig_reason "$OUT")"
 { u_text "アイデアを複数出して"; ig_msg "調べる。" m5; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py")
-expect_contains "見積の無い本文は依然 deny" "完了予定つきの見積が無い" "$(deny_reason "$OUT")"
+expect_contains "見積の無い本文は知らせる" "完了予定つきの見積が無い" "$(ig_reason "$OUT")"
 # 競合の再現（M-2）: PreToolUse の 1 回目の読込では今回の本文が未反映（前の応答と今回の tool_use だけ）。
-# 子プロセスが 0.3 秒後に見積つき本文を追記する → hook が読み直して allow。追記が無ければ deny のまま
+# 子プロセスが 0.3 秒後に見積つき本文を追記する → hook が読み直して allow。追記が無ければ画面に出す
 { u_text "アイデアを複数出して"; a_text "了解。"; a_tool; u_tool; a_tool; } > "$TRJ"
 ( sleep 0.3; a_text "見積：8分（完了予定 07:47）" >> "$TRJ" ) & IG_BG=$!
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py"); RC=$?
@@ -698,7 +698,16 @@ expect_empty "本文が遅れて transcript に載っても、読み直して見
 ( sleep 0.3; a_text "見積：8分。調べる。" >> "$TRJ" ) & IG_BG=$!
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py")
 wait "$IG_BG"
-expect_contains "遅れて載った本文にも完了予定が無ければ deny（読み直しで通る経路を作らない）" "完了予定つきの見積が無い" "$(deny_reason "$OUT")"
+expect_contains "遅れて載った本文にも完了予定が無ければ知らせる" "完了予定つきの見積が無い" "$(ig_reason "$OUT")"
+# 2026-12-26: 見積が無くても止めず、利用者の画面に出す。同じ指示では 1 回だけ（待ち時間も初回だけ）
+{ u_text "構成を直して"; a_text "直します。"; a_tool; } > "$TRJ"
+IGS="test-ig-est-$$"; rm -f "${TMPDIR:-/tmp}/instruction-guard-$IGS"
+OUT=$(igs "$TRJ" | python3 "$HOOKS/instruction-guard.py")
+expect_contains "見積が無いことを利用者の画面（systemMessage）に出す" "見積が未提示です（指示「構成を直して」）" "$(printf '%s' "$OUT" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("systemMessage",""))')"
+expect_absent "見積が無くてもツールを止めない" "permissionDecision" "$OUT"
+OUT=$(igs "$TRJ" | python3 "$HOOKS/instruction-guard.py"); RC=$?
+expect_empty "同じ指示で 2 回目は出さない" "$OUT" "$RC"
+rm -f "${TMPDIR:-/tmp}/instruction-guard-$IGS"
 # 自分で選択肢・可否を問うた直後に着手しようとしたら待たせる（保守者の傾向 #39）
 { u_text "直しなさい"; a_text "見積: 3分（21:30 完了予定）A と B があります。どちらにしますか。"; a_tool; } > "$TRJ"
 OUT=$(igj "$TRJ" | python3 "$HOOKS/instruction-guard.py")

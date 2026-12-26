@@ -3,6 +3,8 @@
 
 2026-09-21: deny をやめ additionalContext に変えた。PreToolUse の時点では同じターンで書いた応答が
 transcript に未反映のため、応答済みでも毎回 deny が画面にエラー表示され、保守者に不快と指摘された。
+2026-12-26: 見積が無いときの deny もやめた。ツールの合間に書いた本文は記録で要約に変わり、見積を書いても
+見つからず止まり続けたため。指示ごとに 1 回、見積が無いことを systemMessage で画面へ出し、作業は続ける。
 サブエージェント内（入力に agent_id がある）は対象外（親の発言を未応答と誤認して止めていた）。
 以下の「deny」は通知（additionalContext）と読み替える。
 
@@ -33,7 +35,7 @@ import time
 from pathlib import Path
 
 TAIL_KB = int(os.environ.get("INSTRUCTION_GUARD_TAIL_KB", "512"))
-# 見積なしで deny する前に本文の書き込み遅れを待つ上限（合計 1.5 秒・0.25 秒ごとに読み直し）。2026-11-10
+# 見積なしと画面に出す前に本文の書き込み遅れを待つ上限（合計 1.5 秒・0.25 秒ごとに読み直し）。2026-11-10
 SETTLE_S = 1.5
 STEP_S = 0.25
 JA_RE = re.compile(r"[぀-ヿ一-鿿]")
@@ -212,8 +214,8 @@ def settled_judge(path: Path) -> tuple[str, str] | None:
     """judge する。見積なし（estimate）と出たときだけ、本文の書き込み遅れを待って読み直す。
 
     PreToolUse の時点では、同じメッセージで書いた本文がまだ transcript に無いことがある
-    （冒頭 docstring・2026-09-21）。見積を書いたのに deny しないよう、合計 SETTLE_S 秒まで
-    STEP_S 秒ごとに読み直し、それでも見積が無ければ estimate のまま返す（deny は維持。通す経路は増やさない）。
+    （冒頭 docstring・2026-09-21）。見積を書いたのに「無い」と出さないよう、合計 SETTLE_S 秒まで
+    STEP_S 秒ごとに読み直し、それでも見積が無ければ estimate のまま返す。
     """
     verdict = judge(tail_lines(path))
     deadline = time.monotonic() + SETTLE_S
@@ -231,12 +233,14 @@ def notify(context: str) -> int:
     return 0
 
 
-def deny(reason: str) -> int:
-    """ツールを止める（完了予定の無い見積）。"""
-    print(json.dumps({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse", "permissionDecision": "deny",
-        "permissionDecisionReason": reason,
-    }}, ensure_ascii=False))
+def show_missing_estimate(head: str) -> int:
+    """ツールは止めず、見積が無いことを利用者の画面と AI の文脈の両方へ出す。"""
+    print(json.dumps({
+        "systemMessage": f"見積が未提示です（指示「{head}」）。作業は続けています。",
+        "hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": (
+            f"[instruction-guard] 指示「{head}」への応答に完了予定つきの見積が無い。コーディングを含む作業なら、"
+            "次の本文に `見積：N分（HH:MM）`（括弧内は完了予定時刻）を出す（A-2）")},
+    }, ensure_ascii=False))
     return 0
 
 
@@ -268,27 +272,27 @@ def main() -> int:
     tp = data.get("transcript_path", "")
     if not tp or not Path(tp).is_file():
         return 0
+    session = data.get("session_id", "")
     try:
-        verdict = settled_judge(Path(tp))
+        verdict = judge(tail_lines(Path(tp)))
+        if verdict is not None and verdict[0] == "estimate":
+            # 画面に出すのは指示ごとに 1 回。2 回目以降は読み直しの待ちも省く
+            if already_denied(session, f"estimate:{verdict[1]}"):
+                return 0
+            verdict = settled_judge(Path(tp))
     except OSError:
         return 0
     if verdict is None:
         return 0
     kind, inst = verdict
-    if kind == "estimate":
-        # 完了予定つきの見積を出すまで毎回止める（notify では守られなかった。2026-11-07）
-        return deny(f"[instruction-guard] 指示「{' '.join(inst.split())[:80]}」への応答に完了予定つきの見積が無い。"
-                    "本文に `見積：N分（HH:MM）`（括弧内は完了予定時刻）または "
-                    "`【見積：N分 | 開始:HH:MM | 終了:HH:MM | タスク数：n】` を出してから進む（A-2。例外なし）")
-    if already_denied(data.get("session_id", ""), f"{kind}:{inst}"):
+    if kind != "estimate" and already_denied(session, f"{kind}:{inst}"):
         return 0
     head = " ".join(inst.split())[:80]
     if kind == "unanswered":
         return notify(f"[instruction-guard] 未応答の指示: 「{head}」。まだ答えていなければ日本語で答え、"
                       "コーディングを含む作業なら 1 行目を `見積：N分（HH:MM）` にする（A-13・A-2）")
     if kind == "estimate":
-        return notify(f"[instruction-guard] 指示「{head}」への応答に見積もりが無い。"
-                      "作業を続ける前に 1 行目 `見積：N分（HH:MM）` を出す（A-2。括弧内は完了予定時刻。短い指示でも例外なし）")
+        return show_missing_estimate(head)
     if kind == "awaiting":
         return notify("[instruction-guard] 自分で選択肢・可否を問うた直後に着手しようとしている。"
                       f"直近の応答の末尾: 「…{head}」。**答えを待つ**（保守者の傾向 #39。"
