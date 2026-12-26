@@ -5,6 +5,7 @@
   metering.py now                              # HH:MM（Asia/Tokyo）
   metering.py factor                           # 校正係数と件数（例 "0.50 14"）。3 件未満は "1.00 0"
   metering.py begin "<作業名>" <見積分> [n]     # 開始行を印字し、開始時刻を保存
+  metering.py reest <見積分>                   # 再見積の行を印字（開始時刻は保つ。hook はこの出力から報告の間隔を読む）
   metering.py mid <k>                          # 中間行を印字（k = 終わったタスク数）
   metering.py end [成功|失敗]                  # 終了行と `見積: N分 / 実測: M分` を印字し、履歴に [見積, 実測] を積む
   metering.py note "<原因 1 行>"               # 乖離の原因を実測記録に追記（H-6）
@@ -37,7 +38,10 @@ def hist_file() -> pathlib.Path:
 
 
 def state_file() -> pathlib.Path:
-    return pathlib.Path(os.environ.get("AIDD_METERING_STATE") or hist_file().with_name("metering-state.json"))
+    # セッションごとに分ける（共有だと別セッションの end / begin が開始行を消し、mid が出せずに止まる。2026-12-20）
+    sid = os.environ.get("CLAUDE_CODE_SESSION_ID")
+    name = f"metering-state-{sid}.json" if sid else "metering-state.json"
+    return pathlib.Path(os.environ.get("AIDD_METERING_STATE") or hist_file().with_name(name))
 
 
 def load_json(p: pathlib.Path) -> dict:
@@ -111,12 +115,24 @@ def cmd_begin(args: list[str]) -> int:
     return 0
 
 
+def cmd_reest(args: list[str]) -> int:
+    s = load_json(state_file())
+    if not s or not args:
+        print("使い方: metering.py reest <見積分>（先に begin が要る）")
+        return 0
+    est, start = float(args[0]), float(s["start"])
+    # shortcut: 状態の見積は最初の値のまま（mid の遅れ判定と履歴は最初の見積で数える）。再見積で校正を甘くしないため
+    print(f"【見積：{est:g}分 | 開始:{hhmm(start)} | 終了:{hhmm(start + est * 60)} | タスク数：{int(s['n'])}】")
+    return 0
+
+
 def cmd_mid(args: list[str]) -> int:
     s = load_json(state_file())
     if not s:
         print("開始行がありません。先に `metering.py begin \"<作業名>\" <見積分> [n]` を実行する")
         return 0
-    k = int(args[0]) if args else 0
+    k = int(args[0]) if args else int(s.get("k", 0))   # 自動の中間報告は引数なしで呼ぶ
+    s["k"] = k
     n, est, start = int(s["n"]), float(s["est"]), float(s["start"])
     elapsed = (time.time() - start) / 60
     expected = est * (k / n) if n else est
@@ -128,7 +144,7 @@ def cmd_mid(args: list[str]) -> int:
         mark, finish = "順調", start + est * 60
     s["last_mid"] = time.time()
     save_json(state_file(), s)
-    print(f"【進捗:{mark} | 経過時間：{elapsed:.0f}分 | 終了:{hhmm(finish)} | タスク数:{k}/{n}】")
+    print(f"【進捗:{mark} | 経過時間：{elapsed:.0f}分（{hhmm(time.time())}） | 終了:{hhmm(finish)} | タスク数:{k}/{n}】")
     return 0
 
 
@@ -141,8 +157,8 @@ def cmd_end(args: list[str]) -> int:
     est, start, end = float(s["est"]), float(s["start"]), time.time()
     act = (end - start) / 60
     record(est, act)
-    save_json(state_file(), {})
-    print(f"【見積:{est:g}分 | 実測:{act:.0f}分 | 開始:{hhmm(start)} | 終了:{hhmm(end)} | 作業時間記録:{result}】")
+    state_file().unlink(missing_ok=True)   # セッションごとのファイルを残さない
+    print(f"【見積:{est:g}分 | 実測:{act:.0f}分（{hhmm(end)}） | 開始:{hhmm(start)} | 終了:{hhmm(end)} | 作業時間記録:{result}】")
     print(f"見積: {est:g}分 / 実測: {act:.0f}分")
     ratio = act / est if est > 0 else 1.0
     if ratio > 1.5 or (ratio < 1 / 3 and act >= 2):
@@ -177,6 +193,8 @@ def main() -> int:
         print(f"{f:.2f} {n}")
     elif cmd == "begin":
         return cmd_begin(args)
+    elif cmd == "reest":
+        return cmd_reest(args)
     elif cmd == "mid":
         return cmd_mid(args)
     elif cmd == "end":

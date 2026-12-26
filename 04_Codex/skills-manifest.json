@@ -8,15 +8,15 @@
     },
     "agent-advisor": {
       "files": 2,
-      "sha256": "00c5686ec03648dc3c360ffef15dad72b4772cb78263e7b197bdadbf627849ef"
+      "sha256": "f0bf7a702fd01bd3fcc488d5b113500c287c8f2f1ecb5d34b96a6270efee2d56"
     },
     "agent-aidd-lead": {
       "files": 2,
-      "sha256": "b0e17e1b8611df20d45a962424251d4dff47c19c48495bdf71cd7d4201dd9ff2"
+      "sha256": "1628fedc8eaf1e8836d6666c0929d89950ff6ef8e426860b0905a840cc8be22d"
     },
     "agent-build-agent": {
       "files": 2,
-      "sha256": "c65a970f4bd05a8c076738002d5e783bd60b53f93d18c52bbdca740bf64e4024"
+      "sha256": "c7f09ff8ead3cccd6ff91208aa3a9a18b1a79e6ace2014fc61e6e652ab5e1222"
     },
     "agent-eval": {
       "files": 5,
@@ -24,7 +24,7 @@
     },
     "agent-gate-agent": {
       "files": 2,
-      "sha256": "9b890fdb1068a7c7b6b1cd09a60ed2839401558fe6b1a7683428e7be96d0c1c5"
+      "sha256": "07e619f9c83e479b804237ca58e2e731f34b42e353c67dcbedbb9c60d9d6b974"
     },
     "agent-ready": {
       "files": 3,
@@ -32,11 +32,11 @@
     },
     "agent-spec-agent": {
       "files": 2,
-      "sha256": "ecf20485389d4d5697f42b37e664588d97ed323c6089dcb44ffcd5f18972ff0f"
+      "sha256": "36637d8b9b9ecb0dc060135beff0218d7071f47f03fd799b9648cfbec1249f3f"
     },
     "agent-verify-agent": {
       "files": 2,
-      "sha256": "818372dbbccd029a1343eb574345ad3585125b054308d73130a3d7f46a977d06"
+      "sha256": "52b68c81d2e68ee5382e893e961cfa1aea10ca6602dba7946051b5def42d5036"
     },
     "ai-trend-research": {
       "files": 5,
@@ -159,8 +159,8 @@
       "sha256": "5defca58fcc4a28835c7e7d9f90aa15fea35d86a49168e35a969ff2d00e2a766"
     },
     "design-system": {
-      "files": 5,
-      "sha256": "edec060413d937c41d878443518ca2a19a44e30a05ea87f2546d998a4e932089"
+      "files": 7,
+      "sha256": "2753f2fe3bb77d1f2ae853b87778406f0224b60caf1cf691a8014f542c735434"
     },
     "dev-lifecycle": {
       "files": 5,
@@ -200,7 +200,7 @@
     },
     "rules-absolute-rules": {
       "files": 2,
-      "sha256": "f2e832edcdc874704ff3b04e463d0ade9192ec1a82f3693332d9c48c95aee3bc"
+      "sha256": "44f5adc26a6c46266209d493391f12daf68c0c38e5dada0ca96fe546ecdda435"
     },
     "rules-agent-intervention": {
       "files": 2,
@@ -232,7 +232,7 @@
     },
     "rules-speed-harness": {
       "files": 2,
-      "sha256": "df5bfd77b0b8bcfbdf89f2df709b84b1dff53e9718ccaeade1fea163b5f6a4a8"
+      "sha256": "92ee09804aed13c5f69a73d3e1ad8b2339ebb7d5d07b03f7870a498f26807c68"
     },
     "rules-writing-style": {
       "files": 2,
@@ -276,11 +276,11 @@
     },
     "uiux_review": {
       "files": 3,
-      "sha256": "5798851d36c179616adea9e0d12cd68a3ff28017ca1e0e4f8fa0bbde44484c13"
+      "sha256": "945d016072fd081542cb477481f3da21351877900c275f2985e6fd9dc2df77c9"
     },
     "work-metering": {
       "files": 3,
-      "sha256": "d8c66b5c22ca6b79f8572b78bb2bd820933ecc962d0d15908e2f8a9ddc2f8f33"
+      "sha256": "121c04f0ea511b7cd6890b1b9865b178a846cfc8806d3af8849ee88d3eafb252"
     },
     "work-report-html": {
       "files": 3,
