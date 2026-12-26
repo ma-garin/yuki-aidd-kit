@@ -45,6 +45,8 @@ python3 "$KIT_DIR/00_導入/01_インストール/sync-agent-rules.py" --home "$
 
 # スキル
 cp -r "$KIT_DIR/03_ClaudeCode/skills/"* "$CLAUDE_DIR/skills/"
+# 中間報告のタイマー（mod）。Claude Code は ~/.claude/skills/ に置いた plugin を次のセッションから自動で読み込む
+cp -r "$KIT_DIR/03_ClaudeCode/mods/"* "$CLAUDE_DIR/skills/"
 # Codex用のスキル（04_Codex/skills/。skills と commands から生成、agents/openai.yaml 付き）を ~/.agents/skills/ にも配る（出典: https://learn.chatgpt.com/codex/build-skills）
 # 同名のリンク（手で張った旧パスへのリンク等）が残っていると、cp -r がリンク先へ書き込むか失敗する。先に退避して実体を置く（削除しない）
 for d in "$KIT_DIR/04_Codex/skills/"*/; do

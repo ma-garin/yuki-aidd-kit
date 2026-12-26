@@ -124,18 +124,15 @@ def main() -> int:
     # 各ツールの所要時間を足すと、H-4 の並列委譲で実際の 30 倍が出る
     if cmd == "pre":
         payload = read_payload()
-        # 中間報告の強制（2026-11-25。全ツールで動くこの pre から呼ぶ。progress_report_gate.py）
+        # 中間報告が途切れていたら、作業は止めずに進捗行を利用者の画面へ出す（2026-12-26 利用者指示）
         try:
             sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
             import progress_report_gate
-            why = progress_report_gate.gate(payload)
-        except Exception:  # noqa: BLE001  判定の不具合で作業を止めない
-            why = None
-        if why:
-            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                                     "permissionDecision": "deny",
-                                                     "permissionDecisionReason": why}}, ensure_ascii=False))
-            return 0
+            line = progress_report_gate.auto_line(payload)
+        except Exception as e:  # noqa: BLE001  報告の不具合で作業は止めないが、黙って消さない
+            line = f"[progress-report] 自動の中間報告が動いていない: {e}"
+        if line:
+            print(json.dumps({"systemMessage": line}, ensure_ascii=False))
         data = load()
         if data["since"] is None:
             data["since"] = time.time()
@@ -144,8 +141,18 @@ def main() -> int:
         data["inflight"][key_of(payload)] = time.time()
         save(data)
     elif cmd == "post":
+        payload = read_payload()
+        # 報告の行を利用者の画面へ直接出す（2026-12-26。作業途中の本文は要約されて【進捗:】行が画面に届かない）
+        try:
+            sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+            import progress_report_gate
+            line = progress_report_gate.screen_line(payload)
+        except Exception as e:  # noqa: BLE001  表示の不具合で作業は止めないが、黙って消さない
+            line = f"[progress-report] 中間報告を画面に出せなかった: {e}"
+        if line:
+            print(json.dumps({"systemMessage": line}, ensure_ascii=False))
         data = load()
-        if data["inflight"].pop(key_of(read_payload()), None) is not None:
+        if data["inflight"].pop(key_of(payload), None) is not None:
             data["count"] = int(data["count"]) + 1
             data["session_count"] = int(data["session_count"]) + 1
         if not data["inflight"]:

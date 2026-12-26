@@ -49,9 +49,9 @@ expect_out  "settings.json 既存時に手動マージの警告" "手動でマ�
 expect_out  "同名 rules が別ディレクトリにあればスキップ表示" "absolute-rules.md は ~/.claude/rules 配下に既存のためスキップ" "$OUT"
 expect_nofile "スキップした rule は aidd-kit/ に置かれない" "$FAKE_HOME/.claude/rules/aidd-kit/absolute-rules.md"
 expect_file "スキップしなかった rule は aidd-kit/ に置かれる" "$FAKE_HOME/.claude/rules/aidd-kit/speed-harness.md"
-SKILL_N=$(ls -d "$KIT_DIR"/03_ClaudeCode/skills/*/ | wc -l | tr -d " "); CMD_N=$(ls "$KIT_DIR"/03_ClaudeCode/commands/*.md | wc -l | tr -d " ")
+SKILL_N=$(ls -d "$KIT_DIR"/03_ClaudeCode/skills/*/ | wc -l | tr -d " "); MOD_N=$(ls -d "$KIT_DIR"/03_ClaudeCode/mods/*/ | wc -l | tr -d " "); CMD_N=$(ls "$KIT_DIR"/03_ClaudeCode/commands/*.md | wc -l | tr -d " ")
 AGENT_N=$(ls "$KIT_DIR"/03_ClaudeCode/agents/*.md | wc -l | tr -d " ")
-expect_count "スキルが全部配置される（リポジトリ実体から導出: $SKILL_N 個）" "$SKILL_N" "$(ls -d "$FAKE_HOME"/.claude/skills/*/ | wc -l)"
+expect_count "スキルと mod が全部配置される（リポジトリ実体から導出: $((SKILL_N + MOD_N)) 個）" "$((SKILL_N + MOD_N))" "$(ls -d "$FAKE_HOME"/.claude/skills/*/ | wc -l)"
 CODEX_N=$(ls -d "$KIT_DIR"/04_Codex/skills/*/ | wc -l)
 expect_count "Codex 用スキル（skills＋commands 変換）が ~/.agents/skills/ に全部配置される" "$CODEX_N" "$(ls -d "$FAKE_HOME"/.agents/skills/*/ | wc -l)"
 expect_file "Codex 用スキルに agents/openai.yaml が付く" "$FAKE_HOME/.agents/skills/done-gate/agents/openai.yaml"

@@ -1,4 +1,4 @@
-"""中間報告の強制（progress_report_gate）。拒否する場合と通す場合の両方を確かめる。"""
+"""中間報告の自動補完（progress_report_gate）。出す場合と出さない場合の両方を確かめる。"""
 import json
 import sys
 from datetime import datetime, timezone
@@ -23,60 +23,41 @@ def user(t, text):
     return json.dumps({"type": "user", "timestamp": _iso(t), "message": {"content": text}}, ensure_ascii=False)
 
 
-EDIT = {"tool_name": "Edit", "tool_input": {}}
 
-
-def test_denies_after_interval_from_estimate():
+def test_overdue_after_interval_from_estimate():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）\n目的: …")]
-    assert g.check(EDIT, lines, now=T0 + 5 + 119) is None          # 間隔 120 秒以内は通す
-    assert "progress-report" in g.check(EDIT, lines, now=T0 + 5 + 121)
+    assert not g.overdue(g.scan(lines), T0 + 5 + 119)          # 間隔 120 秒以内は出さない
+    assert g.overdue(g.scan(lines), T0 + 5 + 121)
 
 
 def test_progress_line_resets_the_clock():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
              asst(T0 + 100, f"【進捗:順調 | 経過時間：2分（{_jst(T0 + 100)}） | 終了:12:00 | タスク数:1/3】")]
-    assert g.check(EDIT, lines, now=T0 + 215) is None
-    assert g.check(EDIT, lines, now=T0 + 225) is not None
+    assert not g.overdue(g.scan(lines), T0 + 215)
+    assert g.overdue(g.scan(lines), T0 + 225)
 
 
 def test_plain_text_without_report_line_does_not_reset():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"), asst(T0 + 100, "読みます。")]
-    assert g.check(EDIT, lines, now=T0 + 130) is not None
+    assert g.overdue(g.scan(lines), T0 + 130)
 
 
 def test_end_line_closes_estimate_and_falls_back_to_default():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
              asst(T0 + 60, f"【見積:10分 | 実測:1分 | 開始:11:00 | 終了:{_jst(T0 + 60)} | 作業時間記録:成功】")]
-    assert g.check(EDIT, lines, now=T0 + 60 + 299) is None         # 見積なしの既定 300 秒
-    assert g.check(EDIT, lines, now=T0 + 60 + 301) is not None
+    assert not g.overdue(g.scan(lines), T0 + 60 + 299)         # 見積なしの既定 300 秒
+    assert g.overdue(g.scan(lines), T0 + 60 + 301)
 
 
 def test_no_estimate_uses_default_from_user_prompt():
     lines = [user(T0, "調べて")]
-    assert g.check(EDIT, lines, now=T0 + 299) is None
-    assert g.check(EDIT, lines, now=T0 + 301) is not None
+    assert not g.overdue(g.scan(lines), T0 + 299)
+    assert g.overdue(g.scan(lines), T0 + 301)
 
 
 def test_new_user_prompt_resets_clock():
     lines = [asst(T0, "見積もり：10分（12:00）"), user(T0 + 500, "中間報告！")]
-    assert g.check(EDIT, lines, now=T0 + 560) is None
-
-
-def test_metering_only_bash_passes_even_when_overdue():
-    lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）")]
-    for cmd in ("python3 ~/.agents/skills/work-metering/scripts/metering.py mid 2",
-                "AIDD_METERING_STATE=/x/m.json python3 ~/.agents/skills/work-metering/scripts/metering.py mid 2"):
-        assert g.check({"tool_name": "Bash", "tool_input": {"command": cmd}}, lines, now=T0 + 999) is None
-    chained = {"tool_name": "Bash", "tool_input": {"command": "python3 metering.py mid 2; pytest"}}
-    assert g.check(chained, lines, now=T0 + 999) is not None
-
-
-def test_long_bash_is_denied_before_it_starts():
-    lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：5分（12:00）")]   # 間隔 60 秒
-    long_cmd = {"tool_name": "Bash", "tool_input": {"command": "pytest", "timeout": 580000}}
-    assert "最大 580 秒" in g.check(long_cmd, lines, now=T0 + 10)
-    short = {"tool_name": "Bash", "tool_input": {"command": "pytest", "timeout": 50000}}
-    assert g.check(short, lines, now=T0 + 10) is None
+    assert not g.overdue(g.scan(lines), T0 + 560)
 
 
 def test_sidechain_and_tool_results_are_ignored():
@@ -85,21 +66,7 @@ def test_sidechain_and_tool_results_are_ignored():
     tr = json.dumps({"type": "user", "timestamp": _iso(T0 + 200),
                      "message": {"content": [{"type": "tool_result", "content": "【進捗:順調】"}]}})
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"), side, tr]
-    assert g.check(EDIT, lines, now=T0 + 210) is not None
-
-
-def test_hook_entry_emits_deny_json(tmp_path):
-    import subprocess
-    import time
-    tp = tmp_path / "t.jsonl"
-    now = time.time()
-    tp.write_text("\n".join([user(now - 900, "直して"), asst(now - 890, "見積もり：10分（12:00）")]) + "\n")
-    payload = json.dumps({"tool_name": "Edit", "tool_input": {}, "transcript_path": str(tp)})
-    hook = Path(__file__).resolve().parents[1] / "tool-timer.py"
-    out = subprocess.run([sys.executable, str(hook), "pre"], input=payload, capture_output=True, text=True,
-                         env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, timeout=20)
-    d = json.loads(out.stdout)
-    assert d["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert g.overdue(g.scan(lines), T0 + 210)
 
 
 def _jst(t):
@@ -110,19 +77,141 @@ def test_fabricated_clock_in_progress_line_is_denied_until_corrected():
     wrong = _jst(T0 + 100 + 180)                       # 実際より 3 分先の時刻を書いた
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
              asst(T0 + 100, f"【進捗:順調 | 経過時間：2分（{wrong}） | 終了:12:00 | タスク数:1/3】")]
-    assert "ずれている" in g.check(EDIT, lines, now=T0 + 110)
+    assert g.overdue(g.scan(lines), T0 + 110)
     right = _jst(T0 + 120)
     lines.append(asst(T0 + 120, f"【進捗:順調 | 経過時間：2分（{right}） | 終了:12:00 | タスク数:1/3】"))
-    assert g.check(EDIT, lines, now=T0 + 125) is None
+    assert not g.overdue(g.scan(lines), T0 + 125)
 
 
 def test_projected_times_are_not_checked():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：30分（23:59）"),
              asst(T0 + 6, f"【見積：30分 | 開始:{_jst(T0 + 6)} | 終了:23:59 | タスク数：3】")]
-    assert g.check(EDIT, lines, now=T0 + 10) is None
+    assert not g.overdue(g.scan(lines), T0 + 10)
 
 
 def test_wrong_end_time_is_denied():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
              asst(T0 + 60, f"【見積:10分 | 実測:1分（{_jst(T0 + 60 + 300)}） | 開始:11:00 | 終了:{_jst(T0 + 60 + 300)} | 作業時間記録:成功】")]
-    assert "ずれている" in g.check(EDIT, lines, now=T0 + 70)
+    assert g.overdue(g.scan(lines), T0 + 70)
+
+
+def tool_result(t, text):
+    return json.dumps({"type": "user", "timestamp": _iso(t),
+                       "message": {"content": [{"type": "tool_result", "content": text}]}}, ensure_ascii=False)
+
+
+def test_metering_output_resets_clock_when_text_is_missing_from_transcript():
+    # 記録に本文が残らなくても、metering の【進捗】を取った時刻から間隔を数える
+    lines = [asst(T0, "見積もり：10分（00:10）"), tool_result(T0 + 100, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】")]
+    assert not g.overdue(g.scan(lines), T0 + 100 + 119)
+    assert g.overdue(g.scan(lines), T0 + 100 + 121)
+
+
+def test_ordinary_tool_result_does_not_reset_clock():
+    lines = [asst(T0, "見積もり：10分（00:10）"), tool_result(T0 + 100, "PASS=10 / FAIL=0 【進捗:順調】は行頭ではない")]
+    assert g.overdue(g.scan(lines), T0 + 121)
+
+
+def test_slash_command_counts_as_user_prompt():
+    lines = [asst(T0, "見積もり：10分（00:10）"), user(T0 + 500, "<command-name>/goal</command-name>")]
+    assert not g.overdue(g.scan(lines), T0 + 500 + 119)
+
+
+def test_reestimate_and_end_are_read_from_metering_output():
+    # 本文の再見積が記録に残らなくても、metering reest の出力で間隔が広がり、end の出力で見積が終わる
+    lines = [asst(T0, "見積もり：5分（00:05）"), tool_result(T0 + 50, "【見積：20分 | 開始:00:00 | 終了:00:20 | タスク数：3】")]
+    assert not g.overdue(g.scan(lines), T0 + 50 + 239)
+    assert g.overdue(g.scan(lines), T0 + 50 + 241)
+    ended = lines + [tool_result(T0 + 60, "【見積:5分 | 実測:1分（00:01） | 開始:00:00 | 終了:00:01 | 作業時間記録:成功】")]
+    assert not g.overdue(g.scan(ended), T0 + 60 + 299)
+    assert g.overdue(g.scan(ended), T0 + 60 + 301)
+
+
+def test_clock_error_is_cleared_by_metering_output():
+    # 訂正の本文が記録に残らなくても、metering を実行すれば解除される（止まり続けない）
+    wrong = _jst(T0 + 100 + 420)
+    lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
+             asst(T0 + 100, f"【進捗:順調 | 経過時間：2分（{wrong}） | 終了:12:00 | タスク数:1/3】")]
+    assert g.overdue(g.scan(lines), T0 + 110)
+    lines.append(user(T0 + 115, "続けて"))   # 次の発言だけでは解除しない
+    assert g.overdue(g.scan(lines), T0 + 118)
+    lines.append(tool_result(T0 + 120, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"))
+    assert not g.overdue(g.scan(lines), T0 + 125)
+
+
+def _post(tmp_path, response):
+    import subprocess
+    hook = Path(__file__).resolve().parents[1] / "tool-timer.py"
+    out = subprocess.run([sys.executable, str(hook), "post"], capture_output=True, text=True, timeout=20,
+                         input=json.dumps({"tool_name": "Bash", "tool_use_id": "x", "tool_response": response}),
+                         env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "AIDD_TOOL_TIME": str(tmp_path / "t.json")})
+    return out.stdout
+
+
+def test_hook_shows_metering_line_on_users_screen(tmp_path):
+    # 作業途中の本文は要約されて届かないので、hook が画面へ直接出す
+    mid = "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"
+    assert json.loads(_post(tmp_path, {"stdout": "ok\n" + mid}))["systemMessage"] == mid
+    assert _post(tmp_path, {"stdout": "PASS=10 / FAIL=0"}) == ""
+
+
+def test_failed_tool_result_is_not_counted_as_report():
+    # 失敗したツールの出力は画面に出ないので、報告に数えない
+    e = json.loads(tool_result(T0 + 100, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"))
+    e["message"]["content"][0]["is_error"] = True
+    lines = [asst(T0, "見積もり：10分（00:10）"), json.dumps(e, ensure_ascii=False)]
+    assert g.overdue(g.scan(lines), T0 + 121)
+
+
+def _pre(tmp_path, tp, tool="Edit", **tool_input):
+    import subprocess
+    hook = Path(__file__).resolve().parents[1] / "tool-timer.py"
+    out = subprocess.run([sys.executable, str(hook), "pre"], capture_output=True, text=True, timeout=20,
+                         input=json.dumps({"tool_name": tool, "tool_input": tool_input, "tool_use_id": "x", "transcript_path": str(tp)}),
+                         env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "AIDD_TOOL_TIME": str(tmp_path / "t.json")})
+    return out.stdout
+
+
+def _overdue_transcript(tmp_path):
+    import time
+    tp, now = tmp_path / "s1.jsonl", time.time()
+    tp.write_text("\n".join([user(now - 900, "直して"), asst(now - 890, "見積もり：10分（12:00）")]) + "\n")
+    return tp
+
+
+def test_overdue_tool_reports_by_itself_and_is_not_stopped(tmp_path):
+    # 計測が無い会話でも、止めずに経過時間の行を出す。出した直後は重ねて出さない
+    tp = _overdue_transcript(tmp_path)
+    d = json.loads(_pre(tmp_path, tp))
+    assert d["systemMessage"].startswith("【進捗:作業中 | 経過時間：15分（") and "hookSpecificOutput" not in d
+    assert _pre(tmp_path, tp) == ""
+    assert json.loads((tmp_path / "t.json").read_text())["inflight"]   # 所要時間の記録まで進む
+
+
+def test_long_command_is_not_stopped(tmp_path):
+    assert "deny" not in _pre(tmp_path, _overdue_transcript(tmp_path), tool="Bash", command="pytest", timeout=580000)
+
+
+def test_metering_call_does_not_get_a_second_line(tmp_path):
+    cmd = "python3 ~/.agents/skills/work-metering/scripts/metering.py mid 2"
+    assert _pre(tmp_path, _overdue_transcript(tmp_path), tool="Bash", command=cmd) == ""
+
+
+def test_timer_and_parallel_tools_report_once(tmp_path):
+    import subprocess
+    tp, gate = _overdue_transcript(tmp_path), Path(__file__).resolve().parents[1] / "progress_report_gate.py"
+    ps = [subprocess.Popen([sys.executable, str(gate)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                           env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}) for _ in range(5)]
+    outs = [p.communicate(json.dumps({"transcript_path": str(tp)}), timeout=20)[0] for p in ps]
+    assert len([o for o in outs if o.startswith("【進捗:")]) == 1
+
+
+def test_transcript_without_prompt_or_report_still_reports():
+    # 長い会話で末尾に発言も報告も無いときも、読めた最初の時刻から数える
+    lines = [asst(T0, "調べます"), asst(T0 + 200, "続けます")]
+    assert g.overdue(g.scan(lines), T0 + 301)
+
+
+def test_wrong_clock_is_corrected_once():
+    s = {"est": 10.0, "last": T0, "clock": "ずれている", "prompt": None}
+    assert g.overdue(s, T0 + 1) and not g.overdue(s, T0 + 3, shown=T0 + 2)
