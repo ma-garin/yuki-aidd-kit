@@ -100,9 +100,28 @@ def tool_result(t, text):
                        "message": {"content": [{"type": "tool_result", "content": text}]}}, ensure_ascii=False)
 
 
+def shown(t, text):
+    return json.dumps({"type": "attachment", "timestamp": _iso(t),
+                       "attachment": {"type": "hook_system_message", "hookName": "PostToolUse:Bash", "content": text}}, ensure_ascii=False)
+
+
+def metering(t, text):
+    """実際の記録と同じ 2 行: ツールの出力と、hook が画面に出した記録。"""
+    return [tool_result(t, text), shown(t, text)]
+
+
+def test_metering_output_without_screen_record_is_not_a_report():
+    # 2026-12-20 の例外の再発防止: 出力に行があっても、画面に出した記録が無ければ報告に数えない
+    mid = "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"
+    lines = [asst(T0, "見積もり：10分（00:10）"), tool_result(T0 + 100, mid)]
+    assert g.overdue(g.scan(lines), T0 + 121)
+    assert not g.overdue(g.scan(lines + [shown(T0 + 100, mid)]), T0 + 121)
+    assert g.overdue(g.scan(lines + [shown(T0 + 100, "別の知らせ")]), T0 + 121)
+
+
 def test_metering_output_resets_clock_when_text_is_missing_from_transcript():
     # 記録に本文が残らなくても、metering の【進捗】を取った時刻から間隔を数える
-    lines = [asst(T0, "見積もり：10分（00:10）"), tool_result(T0 + 100, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】")]
+    lines = [asst(T0, "見積もり：10分（00:10）"), *metering(T0 + 100, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】")]
     assert not g.overdue(g.scan(lines), T0 + 100 + 119)
     assert g.overdue(g.scan(lines), T0 + 100 + 121)
 
@@ -119,10 +138,10 @@ def test_slash_command_counts_as_user_prompt():
 
 def test_reestimate_and_end_are_read_from_metering_output():
     # 本文の再見積が記録に残らなくても、metering reest の出力で間隔が広がり、end の出力で見積が終わる
-    lines = [asst(T0, "見積もり：5分（00:05）"), tool_result(T0 + 50, "【見積：20分 | 開始:00:00 | 終了:00:20 | タスク数：3】")]
+    lines = [asst(T0, "見積もり：5分（00:05）"), *metering(T0 + 50, "【見積：20分 | 開始:00:00 | 終了:00:20 | タスク数：3】")]
     assert not g.overdue(g.scan(lines), T0 + 50 + 239)
     assert g.overdue(g.scan(lines), T0 + 50 + 241)
-    ended = lines + [tool_result(T0 + 60, "【見積:5分 | 実測:1分（00:01） | 開始:00:00 | 終了:00:01 | 作業時間記録:成功】")]
+    ended = lines + [*metering(T0 + 60, "【見積:5分 | 実測:1分（00:01） | 開始:00:00 | 終了:00:01 | 作業時間記録:成功】")]
     assert not g.overdue(g.scan(ended), T0 + 60 + 299)
     assert g.overdue(g.scan(ended), T0 + 60 + 301)
 
@@ -135,7 +154,7 @@ def test_clock_error_is_cleared_by_metering_output():
     assert g.overdue(g.scan(lines), T0 + 110)
     lines.append(user(T0 + 115, "続けて"))   # 次の発言だけでは解除しない
     assert g.overdue(g.scan(lines), T0 + 118)
-    lines.append(tool_result(T0 + 120, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"))
+    lines.extend(metering(T0 + 120, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"))
     assert not g.overdue(g.scan(lines), T0 + 125)
 
 
@@ -215,3 +234,53 @@ def test_transcript_without_prompt_or_report_still_reports():
 def test_wrong_clock_is_corrected_once():
     s = {"est": 10.0, "last": T0, "clock": "ずれている", "prompt": None}
     assert g.overdue(s, T0 + 1) and not g.overdue(s, T0 + 3, shown=T0 + 2)
+
+
+def _installed(tmp_path):
+    """導入先と同じ並びを仮のホームに作り、控えを取る。"""
+    import shutil
+    import subprocess
+    src, base = Path(__file__).resolve().parents[1], tmp_path / ".claude"
+    (base / "hooks").mkdir(parents=True)
+    for n in ("progress_report_gate.py", "tool-timer.py"):
+        shutil.copy(src / n, base / "hooks" / n)
+    mod = base / "skills/progress-report/hooks"
+    mod.mkdir(parents=True)
+    (mod / "hooks.json").write_text("{}")
+    (mod / "register.ts").write_text("x")
+    (base / "settings.json").write_text(" ".join(g.WIRED))
+    home = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}
+    subprocess.run([sys.executable, str(base / "hooks/progress_report_gate.py"), "pin"], env=home, check=True, timeout=20)
+
+    def prompt():
+        return subprocess.run([sys.executable, str(base / "hooks/tool-timer.py"), "reset"], input='{"prompt": "直して"}',
+                              capture_output=True, text=True, env=home, timeout=20).stdout
+    return base, prompt
+
+
+def test_local_only_change_is_shown_on_every_prompt(tmp_path):
+    base, prompt = _installed(tmp_path)
+    assert prompt() == ""
+    gate = base / "hooks/progress_report_gate.py"
+    gate.write_text(gate.read_text() + "# 導入先だけの変更\n")
+    for _ in range(2):
+        assert "hooks/progress_report_gate.py" in json.loads(prompt())["systemMessage"]
+
+
+def test_missing_wiring_mod_or_pin_is_shown(tmp_path):
+    base, prompt = _installed(tmp_path)
+    (base / "settings.json").write_text("tool-timer.py pre tool-timer.py reset")
+    assert "配線なし tool-timer.py post" in json.loads(prompt())["systemMessage"]
+    (base / "settings.json").write_text(" ".join(g.WIRED))
+    (base / "skills/progress-report/hooks/register.ts").unlink()
+    assert "register.ts" in json.loads(prompt())["systemMessage"]
+    (base / "progress-report.pin").unlink()
+    assert "控え" in json.loads(prompt())["systemMessage"]
+
+
+def test_dead_timer_is_shown_and_live_timer_is_not(tmp_path):
+    tp = _overdue_transcript(tmp_path)
+    assert "タイマーがこの会話で動いていない" in json.loads(_pre(tmp_path, tp))["systemMessage"]
+    (tmp_path / ".claude" / "progress-auto-s1").write_text("")
+    (tmp_path / ".claude" / "progress-timer-s1").touch()
+    assert "タイマー" not in json.loads(_pre(tmp_path, tp))["systemMessage"]

@@ -11,13 +11,18 @@
 判定（会話の記録だけを見る）:
   - 進行中の見積 = 最後の「見積もり：N分」「【見積：N分」。終了行（「実測:」を含む【…】）で終わる。
   - 間隔 = 見積 N 分 × 60 ÷ 5 秒（下限 30 秒）。進行中の見積が無いときは 300 秒。
-  - 基準時刻 = 最後の報告（本文・metering の出力・自動の行）と利用者の最後の発言の遅い方。
+  - 基準時刻 = 最後の報告（本文・hook が画面に出した行・自動の行）と利用者の最後の発言の遅い方。
+    metering の出力は、画面に出した記録（hook_system_message）があるときだけ報告に数える。出力だけで数えると、
+    画面に出ないまま「報告済み」になる（2026-12-20〜26 の事故の原因）。
   - 報告に書いた時刻が実際とずれていたら、間隔を待たずに正しい行を出す。
+見張り自身の点検（watch_error）: 導入時の控えと違う・配線が外れているときは、発言のたびと自動の行で画面に知らせる。
+  2026-12-20 に導入先のファイルだけが書き換えられ、6 日間気づけなかったため。控えは install.sh が pin で作る。
 行は metering.py mid の出力。計測が始まっていない・metering が動かないときも、経過時間だけの行を必ず出す。
 """
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -34,7 +39,7 @@ LEAD = 10.0   # タイマーは 10 秒ごと。間隔「以内」に出すため
 EST_RE = re.compile(r"(?:【\s*)?見積(?:もり)?[：:]\s*(\d+(?:\.\d+)?)\s*分")
 END_MARK = "実測:"
 PROGRESS_MARK = "【進捗:"
-METERING_ONLY = re.compile(r"(?:AIDD_METERING_STATE=\S+ +)?python3 +\S*metering\.py +(begin|reest|mid|end|factor|now)\b[^;&|`$()<>\n]*")
+METERING_ONLY = re.compile(r"(?:AIDD_METERING_STATE=\S+ +)?python3 +\S*metering\.py +(begin|reest|mid|end)\b[^;&|`$()<>\n]*")
 
 
 def tail_lines(path: Path) -> list[str]:
@@ -78,12 +83,12 @@ METERING_EST = re.compile(r"^【見積[：:](\d+(?:\.\d+)?)分 \| (開始|実測
 def _metering_report(e: dict) -> str:
     """metering.py mid/begin の出力（行頭が【進捗: か【見積：）を返したツール結果。
     記録には思考を含むメッセージの途中の本文が残らないことがある（2026-12-20 実測: 12:35:21 の
-    「【進捗:…】」本文が記録に無く、思考とツール呼び出しだけが残った）。報告に貼る行を metering で取った時刻も報告として数える。"""
+    「【進捗:…】」本文が記録に無く、思考とツール呼び出しだけが残った）。見積はここから読む。報告には数えない（_shown_report）。"""
     if e.get("type") != "user":
         return ""
     for b in (e.get("message") or {}).get("content") or []:
         if not isinstance(b, dict) or b.get("type") != "tool_result" or b.get("is_error"):
-            continue   # 失敗したツールは PostToolUse が動かず、画面に出ていないので数えない
+            continue
         c = b.get("content")
         text = c if isinstance(c, str) else "\n".join(x.get("text", "") for x in c or [] if isinstance(x, dict))
         if METERING_OUT.search(text) and "hook error" not in text:
@@ -91,11 +96,17 @@ def _metering_report(e: dict) -> str:
     return ""
 
 
+def _shown_report(e: dict) -> bool:
+    """hook が利用者の画面に出した報告の行の記録か。"""
+    a = e.get("attachment")
+    return isinstance(a, dict) and a.get("type") == "hook_system_message" and bool(METERING_OUT.search(str(a.get("content"))))
+
+
 def screen_line(data: dict) -> str:
     """PostToolUse で利用者の画面に出す報告の行（metering の出力）。無ければ空。
     2026-12-26: 作業途中の本文は Claude Code の記録で要約（narration）に変わり、【進捗:】行が消える
     （実測: 進捗に触れた 31 件中、原形で残ったのは 1 件）。モデルが本文に書いても届かないため、
-    hook が systemMessage で直接出す。_metering_report と同じ書式で拾い「数えた報告＝画面に出た報告」にする。"""
+    hook が systemMessage で直接出す。出した記録を _shown_report が数える。"""
     r = data.get("tool_response")
     text = str(r.get("stdout") or "") if isinstance(r, dict) else r if isinstance(r, str) else ""
     return "\n".join(ln for ln in text.splitlines() if METERING_OUT.match(ln))
@@ -137,7 +148,7 @@ def scan(lines: list[str]) -> dict:
     last: float | None = None
     clock: str | None = None
     for line in lines:
-        if '"assistant"' not in line and '"user"' not in line:
+        if not any(k in line for k in ('"assistant"', '"user"', '"hook_system_message"')):
             continue
         try:
             e = json.loads(line)
@@ -152,10 +163,12 @@ def scan(lines: list[str]) -> dict:
         if _is_prompt(e):
             last = prompt = max(last, ts)
             continue
+        if _shown_report(e):
+            last = max(last, ts)
+            clock = None   # 正しい時刻の行が画面に出たので、誤りは解消
+            continue
         out = _metering_report(e)
         if out:
-            last = max(last or 0.0, ts)
-            clock = None   # 正しい時刻の行が画面に出たので、誤りは解消
             for m in METERING_EST.finditer(out):
                 est = None if m.group(2) == "実測" else float(m.group(1))
             continue
@@ -210,8 +223,36 @@ def progress_line(tp: Path, s: dict, now: float) -> str:
             "終了:未計測 | タスク数:未計測】")
 
 
-def auto_line(data: dict) -> str:
-    """報告が途切れていれば、画面に出す行を返す。まだなら空。"""
+WATCHED = ("hooks/progress_report_gate.py", "hooks/tool-timer.py",
+           "skills/progress-report/hooks/hooks.json", "skills/progress-report/hooks/register.ts")
+WIRED = ("tool-timer.py pre", "tool-timer.py post", "tool-timer.py reset")
+
+
+def _sums(base: Path) -> dict[str, str]:
+    return {r: hashlib.sha256((base / r).read_bytes()).hexdigest() if (base / r).is_file() else "" for r in WATCHED}
+
+
+def watch_error() -> str:
+    """見張りが配布元を通さずに変わっていれば、画面に出す 1 行を返す。導入先（~/.claude）の本体だけが調べる。"""
+    base = Path.home() / ".claude"
+    if Path(__file__).resolve().parent != (base / "hooks").resolve():
+        return ""
+    try:
+        pinned = json.loads((base / "progress-report.pin").read_text(encoding="utf-8"))
+        bad = [r for r, h in _sums(base).items() if not h or pinned.get(r) != h]
+    except (OSError, ValueError, AttributeError):
+        bad = ["導入時の控えが読めない"]
+    try:
+        settings = (base / "settings.json").read_text(encoding="utf-8")
+    except OSError:
+        settings = ""
+    bad += [f"配線なし {w}" for w in WIRED if w not in settings]
+    return (f"[progress-report] 中間報告の見張りが配布元と違う: {'、'.join(bad)}。"
+            "配布元（yuki-aidd-kit）を直し、install.sh で入れ直す") if bad else ""
+
+
+def auto_line(data: dict, timer: bool = False) -> str:
+    """報告が途切れていれば、画面に出す行を返す。まだなら空。timer は mod のタイマーからの呼び出し。"""
     cmd = str((data.get("tool_input") or {}).get("command", "")).strip()
     if data.get("tool_name") == "Bash" and METERING_ONLY.fullmatch(cmd):
         return ""   # この直後に metering 自身の行が画面に出る
@@ -219,7 +260,10 @@ def auto_line(data: dict) -> str:
     if not tp.is_file():
         return ""
     state = Path.home() / ".claude" / f"progress-auto-{tp.stem}"
+    beat = state.with_name(f"progress-timer-{tp.stem}")
     state.parent.mkdir(parents=True, exist_ok=True)
+    if timer:
+        beat.touch()
     with state.open("a+", encoding="utf-8") as f:
         fcntl.flock(f, fcntl.LOCK_EX)   # 並列のツールとタイマーが同時に来ても 1 行だけ出す
         f.seek(0)
@@ -230,14 +274,22 @@ def auto_line(data: dict) -> str:
         now, s = time.time(), scan(tail_lines(tp))
         if not overdue(s, now, shown, LEAD):
             return ""
-        line = progress_line(tp, s, now)
+        notes = [progress_line(tp, s, now), watch_error()]
+        # タイマーは作業中 10 秒ごとに来る。来ていない会話では、長いコマンドの最中に報告できない（会話ごとに 1 回知らせる）
+        if not timer and not shown and not (beat.exists() and now - beat.stat().st_mtime < 60):
+            notes.append("[progress-report] 待ちの間のタイマーがこの会話で動いていない。会話を開き直すと動く")
+        line = "\n".join(n for n in notes if n)
         f.seek(0)
         f.truncate()
         f.write(str(now))
     return line
 
 
-if __name__ == "__main__":   # mod のタイマーから: 標準入力に {"transcript_path": …}
-    out = auto_line(json.load(sys.stdin))
+if __name__ == "__main__":   # 引数なし = mod のタイマーから（標準入力に {"transcript_path": …}）。pin = install.sh から
+    if sys.argv[1:] == ["pin"]:
+        root = Path.home() / ".claude"
+        (root / "progress-report.pin").write_text(json.dumps(_sums(root), indent=1), encoding="utf-8")
+        sys.exit(0)
+    out = auto_line(json.load(sys.stdin), timer=True)
     if out:
         print(out)

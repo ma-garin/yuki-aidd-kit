@@ -548,6 +548,43 @@ OUT=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant
 expect_eq "Stop: 同じ主張の差し戻しが2回続いた3回目は exit 0" "0" "$RC"
 expect_absent "Stop: 3回目は decision block を出さない" '"decision": "block"' "$OUT"
 expect_contains "Stop: 3回目は additionalContext に警告だけ残す" "完了主張の照合" "$(ig_reason "$OUT")"
+# --- 中間報告の見張り: 画面に出した行だけを報告に数える・導入先だけの変更を画面に出す（2026-12-26 重大インシデントの再発防止） ---
+PG="$TMP/pg"; mkdir -p "$PG/.claude/hooks" "$PG/.claude/skills/progress-report/hooks"
+cp "$HOOKS/progress_report_gate.py" "$HOOKS/tool-timer.py" "$PG/.claude/hooks/"
+cp "$KIT_DIR/03_ClaudeCode/mods/progress-report/hooks/hooks.json" "$KIT_DIR/03_ClaudeCode/mods/progress-report/hooks/register.ts" "$PG/.claude/skills/progress-report/hooks/"
+cp "$HOOKS/settings.json" "$PG/.claude/settings.json"
+pg() { HOME="$PG" AIDD_TOOL_TIME="$PG/t.json" python3 "$PG/.claude/hooks/tool-timer.py" "$1"; }
+pg_log() { # 会話名, 画面に出した記録を付けるか(1/0): 見積 10 分（間隔 120 秒）を 300 秒前に出し、100 秒前に metering の出力がある会話
+  python3 - "$PG/$1.jsonl" "$2" <<'PY'
+import json, sys, time
+from datetime import datetime, timezone
+now, line = time.time(), "【進捗:順調 | 経過時間：3分（00:00） | 終了:00:10 | タスク数:1/3】"
+def e(ago, **k):
+    return json.dumps({"timestamp": datetime.fromtimestamp(now - ago, timezone.utc).isoformat().replace("+00:00", "Z"), **k}, ensure_ascii=False)
+rows = [e(310, type="user", message={"content": "直して"}),
+        e(300, type="assistant", message={"content": [{"type": "text", "text": "見積もり：10分（00:10）"}]}),
+        e(100, type="user", message={"content": [{"type": "tool_result", "content": line}]})]
+if sys.argv[2] == "1":
+    rows.append(e(100, type="attachment", attachment={"type": "hook_system_message", "hookName": "PostToolUse:Bash", "content": line}))
+open(sys.argv[1], "w").write("\n".join(rows) + "\n")
+PY
+}
+pg_pre() { printf '{"tool_name":"Read","tool_use_id":"%s","transcript_path":"%s"}' "$1" "$PG/$1.jsonl" | pg pre; }
+HOME="$PG" python3 "$PG/.claude/hooks/progress_report_gate.py" pin
+pg_log c0 0; OUT=$(pg_pre c0)
+expect_contains "中間報告: ツール出力だけで画面に出ていない行は数えず、自動の行を出す" "【進捗:" "$OUT"
+expect_contains "中間報告: タイマーが動いていない会話ではそのことを画面に出す" "タイマーがこの会話で動いていない" "$OUT"
+expect_absent "中間報告: 見張りが配布元どおりなら点検の知らせは出さない" "配布元と違う" "$OUT"
+pg_log c1 1; OUT=$(pg_pre c1); expect_empty "中間報告: 画面に出した記録があれば間隔内は重ねて出さない" "$OUT" "$?"
+OUT=$(printf '{"prompt":"直して"}' | pg reset); expect_empty "見張りの点検: 配布元どおりなら発言時に何も出さない" "$OUT" "$?"
+echo "# 導入先だけの変更" >> "$PG/.claude/hooks/progress_report_gate.py"
+expect_contains "見張りの点検: 導入先だけの変更を発言のたびに画面へ出す" "hooks/progress_report_gate.py" "$(printf '{"prompt":"直して"}' | pg reset)"
+expect_contains "見張りの点検: 2 回目の発言でも出す" "systemMessage" "$(printf '{"prompt":"続き"}' | pg reset)"
+HOME="$PG" python3 "$PG/.claude/hooks/progress_report_gate.py" pin
+sed 's/tool-timer\.py post/tool-timer.py off/' "$HOOKS/settings.json" > "$PG/.claude/settings.json"
+expect_contains "見張りの点検: 配線が外れたら画面に出す" "配線なし tool-timer.py post" "$(printf '{"prompt":"直して"}' | pg reset)"
+cp "$HOOKS/settings.json" "$PG/.claude/settings.json"; mv "$PG/.claude/progress-report.pin" "$PG/pin.off"
+expect_contains "見張りの点検: 控えが無いことも画面に出す" "控えが読めない" "$(printf '{"prompt":"直して"}' | pg reset)"
 # --- tool-timer.py: 見積の「実績」をツール実行時間で測る（入力待ち・思考時間を含まない） ---
 TT="$HOOKS/tool-timer.py"
 python3 "$TT" close   # 前のターンを閉じる（開いたターン中の発言では起点を動かさない）

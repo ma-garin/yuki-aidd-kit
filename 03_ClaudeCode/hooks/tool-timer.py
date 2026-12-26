@@ -195,6 +195,14 @@ def main() -> int:
         # 機械が書いた発言（サブエージェントの報告・ワークフローの完了通知・hook の差し戻し）ではターンを区切らない。
         # 区切ると委譲待ちの途中で経過が 0 に戻り、reply-language が見積との乖離を誤判定して偽の予実を履歴に積む
         # （2026-09-23 に 3 回。instruction-guard.py の MACHINE_MARKERS と同じ印で見分ける）
+        try:
+            sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+            import progress_report_gate
+            err = progress_report_gate.watch_error()
+        except Exception as e:  # noqa: BLE001  点検の不具合で発言は止めないが、黙って消さない
+            err = f"[progress-report] 見張りの点検が動いていない: {e}"
+        if err:
+            print(json.dumps({"systemMessage": err}, ensure_ascii=False))
         prompt = ""
         try:
             # 手で叩いたとき（TTY・閉じない stdin）に入力待ちで固まらないよう、読めるときだけ読む

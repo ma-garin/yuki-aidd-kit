@@ -1157,6 +1157,7 @@ CURRENT_STATE.md に次のタスク 3 つと判断待ち 2 つを書きました
             <tr><td><code>filter-output.py</code></td><td>テスト・install・build の出力を、Claude が読む<strong>前に</strong>失敗行と集計だけに絞る。<code>git log</code> は最新 20 件、<code>git diff</code> は <code>--stat</code> に。<strong>終了コードは元のまま</strong></td><td>コマンドの先頭に <code>FULL_OUTPUT=1</code></td></tr>
             <tr><td><code>pre-read-guard.py</code></td><td>ロックファイル・minified・<code>node_modules</code>・生成レポートは読ませない（grep で該当行だけ）。800 行超のファイルを丸ごと読もうとしたら先頭 300 行に</td><td><code>offset</code> / <code>limit</code> を指定して読む</td></tr>
             <tr><td><code>context-guard.py</code></td><td>55 分以上空けて再開したとき（キャッシュが切れて全履歴を再処理する）と、会話が 4 MB を超えたときに「<code>/clear</code> か要約から」「<code>/compact</code>」を思い出させる。<strong>止めはしない</strong></td><td>—</td></tr>
+            <tr><td><code>progress_report_gate.py</code></td><td>作業中の報告が間隔（見積分数 × 60 ÷ 5 秒。見積が無いときは 300 秒）を超えて途切れたとき、<code>【進捗:…】</code> の行を画面に自動で出す。見張りの仕組みが導入時から書き換わったとき・配線が外れたときも画面で知らせる。<strong>止めはしない</strong></td><td>—</td></tr>
             <tr><td><code>pre-compact.py</code></td><td>圧縮のとき「決定事項・変更ファイル・未解決・テスト集計は残す／ツール出力の本文は捨てる」を指示</td><td>—</td></tr>
             <tr><td>設定 3 つ</td><td><code>effortLevel=high</code>（考える深さを 1 段下げる）／<code>autoCompactWindow=200k</code>（Sonnet 5 の 1M を放置しない）／<code>bashOutputMaxChars=12000</code>（超過分はファイルへ退避）</td><td>設計判断のときだけ <code>/effort xhigh</code>、終わったら戻す</td></tr>
           </tbody>
