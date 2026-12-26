@@ -194,6 +194,15 @@ def scan(lines: list[str]) -> dict:
     return {"est": est, "last": last, "clock": clock, "prompt": prompt}
 
 
+def saved_est(tp: Path) -> float | None:
+    """metering.py begin が会話ごとに保存した最初の見積。end で消える。
+    2026-12-26 実測: 記録の末尾 4 MB は約 18 分ぶんで、見積の行が外へ流れて間隔が既定の 300 秒に戻っていた。"""
+    try:
+        return float(json.loads((Path.home() / ".claude" / f"metering-state-{tp.stem}.json").read_text(encoding="utf-8"))["est"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
 def interval_of(est: float | None) -> float:
     return DEFAULT_INTERVAL if est is None else max(est * 60 / 5, MIN_INTERVAL)
 
@@ -272,6 +281,8 @@ def auto_line(data: dict, timer: bool = False) -> str:
         except ValueError:
             shown = 0.0
         now, s = time.time(), scan(tail_lines(tp))
+        if s["est"] is None:
+            s["est"] = saved_est(tp)
         if not overdue(s, now, shown, LEAD):
             return ""
         notes = [progress_line(tp, s, now), watch_error()]
