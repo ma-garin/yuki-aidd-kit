@@ -137,13 +137,14 @@ def clock_error(line: str, ts: float) -> str | None:
 
 def scan(lines: list[str]) -> dict:
     """{est: 進行中の見積分 or None, last: 利用者の最後の発言（無ければ読めた最初の時刻）, clock: 最後の報告の時刻の誤り or None, clock_at: その時刻,
-    prompt: 利用者の最後の発言 or None, ended: 読んだ範囲の最後の見積が終了行で閉じたか}"""
+    prompt: 利用者の最後の発言 or None, ended: 読んだ範囲の最後の見積が終了行で閉じたか, own: 担当が本文に進捗行を最後に書いた時刻}"""
     prompt: float | None = None
     est: float | None = None
     last: float | None = None
     clock: str | None = None
     clock_at = 0.0
     ended = False
+    own = 0.0
     for line in lines:
         if not any(k in line for k in ('"assistant"', '"user"')):
             continue
@@ -171,6 +172,8 @@ def scan(lines: list[str]) -> dict:
         texts = [b.get("text", "") for b in (e.get("message") or {}).get("content") or []
                  if isinstance(b, dict) and b.get("type") == "text"]
         for t in texts:
+            if PROGRESS_MARK in t:
+                own = ts
             for ln in t.splitlines():
                 if PROGRESS_MARK in ln or (END_MARK in ln and "【" in ln) or re.search(r"【\s*見積[：:]", ln):
                     clock, clock_at = clock_error(ln, ts), ts
@@ -180,7 +183,7 @@ def scan(lines: list[str]) -> dict:
                 m = EST_RE.search(ln)
                 if m:
                     est, ended = float(m.group(1)), False
-    return {"est": est, "last": last, "clock": clock, "clock_at": clock_at, "prompt": prompt, "ended": ended}
+    return {"est": est, "last": last, "clock": clock, "clock_at": clock_at, "prompt": prompt, "ended": ended, "own": own}
 
 
 def saved_est(tp: Path) -> float | None:
@@ -308,6 +311,22 @@ def report(data: dict, timer: bool) -> tuple[str, bool]:
         return "", False
     notes = [progress_line(tp, s, now), watch_error(), "" if timer else timer_error(tp, now)]
     return "\n".join(n for n in notes if n), due
+
+
+def nudge(data: dict) -> str:
+    """担当（モデル）へ渡す督促。本文の報告から間隔の半分を過ぎたら、書く行ごと渡す。まだなら空。
+    2026-12-27 実測: 自動の行は画面にだけ出て担当に届かず、本文の報告が 4 件中 3 件で間隔を超えた。"""
+    tp = Path(str(data.get("transcript_path") or ""))
+    if data.get("agent_id") or not tp.is_file():   # 委譲先の本文は利用者に見えない。報告するのは本線
+        return ""
+    now, s = time.time(), scan(tail_lines(tp))
+    if s["last"] is None:
+        return ""
+    limit, gap = interval_of(kept_est(tp, s)), now - max(s["last"], s["own"])
+    if gap < limit / 2:
+        return ""
+    return (f"[progress-report] 本文の中間報告から {gap:.0f} 秒（上限 {limit:.0f} 秒）。次のツールより先に、この行だけを本文に書く（文を足すと画面で要約に変わり、行が消えることがある）:\n"
+            f"{progress_line(tp, s, now)}\n1 回の処理は {limit / 2:.0f} 秒以内に区切る")
 
 
 def auto_line(data: dict, timer: bool = False) -> str:

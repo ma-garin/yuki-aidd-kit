@@ -147,10 +147,14 @@ def main() -> int:
             sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
             import progress_report_gate
             line = progress_report_gate.screen_line(payload)
+            nudge = progress_report_gate.nudge(payload)
         except Exception as e:  # noqa: BLE001  表示の不具合で作業は止めないが、黙って消さない
-            line = f"[progress-report] 中間報告を画面に出せなかった: {e}"
-        if line:
-            print(json.dumps({"systemMessage": line}, ensure_ascii=False))
+            line, nudge = f"[progress-report] 中間報告を画面に出せなかった: {e}", ""
+        out = {"systemMessage": line} if line else {}
+        if nudge:   # 担当に届くのは additionalContext だけ（systemMessage は画面用）
+            out["hookSpecificOutput"] = {"hookEventName": "PostToolUse", "additionalContext": nudge}
+        if out:
+            print(json.dumps(out, ensure_ascii=False))
         data = load()
         if data["inflight"].pop(key_of(payload), None) is not None:
             data["count"] = int(data["count"]) + 1
