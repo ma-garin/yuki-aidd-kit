@@ -205,7 +205,7 @@ def evaluate(sc: dict, st: dict, tool: str, t: float) -> tuple[tuple[str, str] |
     interval = int(os.environ.get("AIDD_REPORT_INTERVAL_SEC") or (max(REPORT_MIN_SEC, est_min * 60 // 5) if est_min else REPORT_FALLBACK_SEC))
     if st["est"] and not st["closed"] and isinstance(st.get("last"), (int, float)) and t - st["last"] > interval:
         return ("無報告", f"最後の見積行／中間行から {int(t - st['last'])} 秒（上限 {interval} 秒）。"
-                "中間行【進捗:… | 経過時間：M分 | 見積もり時間：N分 | 終了:HH:MM | タスク数:k/n】を出してから再実行"), st
+                "中間行【進捗:… | 経過時間：M分 | 見積時間：N分 | 終了:HH:MM | タスク数:k/n】を出してから再実行"), st
     return None, st
 
 def deny(reason: str) -> int:
