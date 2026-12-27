@@ -1,5 +1,7 @@
 """中間報告の自動補完（progress_report_gate）。出す場合と出さない場合の両方を確かめる。"""
 import json
+import os
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -182,17 +184,21 @@ def _overdue_transcript(tmp_path):
     return tp
 
 
-def test_overdue_tool_reports_by_itself_and_is_not_stopped(tmp_path):
-    # 計測が無い会話でも、止めずに経過時間の行を出す。出した直後は重ねて出さない
+def test_overdue_tool_reports_by_itself_and_is_held(tmp_path):
+    # 計測が無い会話でも経過時間の行を出し、本文の報告までツールを始めさせない。出した直後は行を重ねて出さない
     tp = _overdue_transcript(tmp_path)
     d = json.loads(_pre(tmp_path, tp))
-    assert d["systemMessage"].startswith("【進捗:作業中 | 経過時間：15分（") and "hookSpecificOutput" not in d
-    assert _pre(tmp_path, tp) == ""
+    assert d["systemMessage"].startswith("【進捗:作業中 | 経過時間：15分（") and d["hookSpecificOutput"]["permissionDecision"] == "deny"
+    again = json.loads(_pre(tmp_path, tp))
+    assert "systemMessage" not in again and again["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_long_command_runs_after_report(tmp_path):
+    tp = _overdue_transcript(tmp_path)
+    with open(tp, "a", encoding="utf-8") as f:
+        f.write("\n" + asst(time.time(), "【進捗:順調 | 経過時間：15分】"))
+    assert "deny" not in _pre(tmp_path, tp, tool="Bash", command="pytest", timeout=580000)
     assert json.loads((tmp_path / "t.json").read_text())["inflight"]   # 所要時間の記録まで進む
-
-
-def test_long_command_is_not_stopped(tmp_path):
-    assert "deny" not in _pre(tmp_path, _overdue_transcript(tmp_path), tool="Bash", command="pytest", timeout=580000)
 
 
 def test_timer_and_parallel_tools_report_once(tmp_path):
@@ -324,3 +330,77 @@ def test_author_is_told_to_report_before_interval_runs_out(tmp_path, monkeypatch
     assert g.nudge({"transcript_path": str(tp), "agent_id": "a1"}) == ""
     tp.write_text("\n".join([*lines, asst(now - 50, "【進捗:順調 | 経過時間：2分】")]), encoding="utf-8")
     assert g.nudge({"transcript_path": str(tp)}) == ""
+
+
+def _log(tmp_path, monkeypatch, *lines):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".claude").mkdir(exist_ok=True)
+    tp = tmp_path / "hold.jsonl"
+    tp.write_text("\n".join(lines), encoding="utf-8")
+    return {"transcript_path": str(tp)}
+
+
+def test_hold_until_line_is_written_in_text(tmp_path, monkeypatch):
+    # 2026-12-27 利用者「私は絶対を求める」: 本文に報告が無いまま次のツールへ進ませない
+    now = time.time()
+    lines = [user(now - 90, "直して"), asst(now - 89, "見積もり：10分（12:00）")]
+    said = g.hold(_log(tmp_path, monkeypatch, *lines), wait=0)
+    assert "上限 120 秒" in said and "\n【進捗:" in said
+    assert g.hold(_log(tmp_path, monkeypatch, *lines, asst(now - 1, "【進捗:順調 | 経過時間：2分】")), wait=0) == ""
+
+
+def test_hold_starts_at_two_thirds_and_skips_subagents(tmp_path, monkeypatch):
+    now = time.time()
+    early = _log(tmp_path, monkeypatch, user(now - 70, "直して"), asst(now - 69, "見積もり：10分（12:00）"))
+    assert g.hold(early, wait=0) == ""
+    late = _log(tmp_path, monkeypatch, user(now - 90, "直して"), asst(now - 89, "見積もり：10分（12:00）"))
+    assert g.hold({**late, "agent_id": "a1"}, wait=0) == ""
+
+
+def test_hold_does_not_count_summarized_or_plain_text(tmp_path, monkeypatch):
+    now = time.time()
+    thought = json.dumps({"type": "assistant", "timestamp": _iso(now - 2), "message": {
+        "content": [{"type": "thinking", "thinking": "【進捗:順調 | 経過時間：2分】"}]}}, ensure_ascii=False)
+    lines = [user(now - 90, "直して"), asst(now - 89, "見積もり：10分（12:00）"), thought, asst(now - 1, "読みます。")]
+    assert g.hold(_log(tmp_path, monkeypatch, *lines), wait=0)
+
+
+def test_hold_waits_for_line_recorded_late(tmp_path, monkeypatch):
+    now = time.time()
+    data = _log(tmp_path, monkeypatch, user(now - 90, "直して"), asst(now - 89, "見積もり：10分（12:00）"))
+
+    def late(_):
+        with open(data["transcript_path"], "a", encoding="utf-8") as f:
+            f.write("\n" + asst(time.time(), "【進捗:順調 | 経過時間：2分】"))
+    monkeypatch.setattr(g.time, "sleep", late)
+    assert g.hold(data) == ""
+
+
+def test_said_mark_counts_only_until_recorded(tmp_path, monkeypatch):
+    # 記録が遅れている間は画面に流れた印で通し、猶予を過ぎても記録に無ければ（要約に変わった）止める
+    now = time.time()
+    data = _log(tmp_path, monkeypatch, user(now - 90, "直して"), asst(now - 89, "見積もり：10分（12:00）"))
+    r = subprocess.run([sys.executable, g.__file__, "said"], input=json.dumps(data), capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert g.hold(data, wait=0) == ""
+    old = now - g.SAID_FOR - 1
+    os.utime(tmp_path / ".claude" / "progress-said-hold", (old, old))
+    assert g.hold(data, wait=0)
+
+
+def test_cap_ends_before_limit(tmp_path, monkeypatch):
+    now = time.time()
+    data = _log(tmp_path, monkeypatch, user(now - 70, "直して"), asst(now - 69, "見積もり：10分（12:00）"))
+    assert 43_000 <= g.cap_ms(data) <= 45_000   # 120 − 70 − 5 秒
+
+
+def test_pre_hook_denies_the_tool(tmp_path):
+    now = time.time()
+    tp = tmp_path / "s.jsonl"
+    tp.write_text("\n".join([user(now - 90, "直して"), asst(now - 89, "見積もり：10分（12:00）")]), encoding="utf-8")
+    timer = Path(__file__).resolve().parents[1] / "tool-timer.py"
+    env = {**os.environ, "HOME": str(tmp_path), "AIDD_TOOL_TIME": str(tmp_path / "t.json")}
+    r = subprocess.run([sys.executable, str(timer), "pre"], input=json.dumps({"transcript_path": str(tp), "tool_name": "Bash"}),
+                       capture_output=True, text=True, env=env)
+    out = json.loads(r.stdout)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "【進捗:" in out["permissionDecisionReason"]

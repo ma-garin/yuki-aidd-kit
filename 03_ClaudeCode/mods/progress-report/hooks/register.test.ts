@@ -44,3 +44,49 @@ test('判定が動かないときは黙らない', async ($, on) => {
   expect(logs[0]).toMatch(/動いていない.*boom/)
   expect(band).toBe(logs[0])
 })
+
+// Bash を 1 回呼び、下へ渡った timeout を返す
+const passed = async ($: any, on: any, input: object, run: () => unknown) => {
+  let seen: unknown
+  on('session.info', () => ({ value: { transcriptPath: '/t.jsonl' } }))
+  on('process.run', run)
+  on('ui.log', () => ({ value: undefined }))
+  on('tool.call', { tool: 'Bash' }, (_: any, e: any) => { seen = e.timeout; return { result: '' } })
+  await $.tool.call({ tool: 'Bash', command: 'true', ...input })
+  return seen
+}
+test('コマンドの待ち時間を、報告までの残りに縮める', async ($, on) => {
+  expect(await passed($, on, { timeout: 600_000 }, answer(0, '{"ms": 40000}'))).toBe(40_000)
+})
+test('もともと短い待ち時間は延ばさない', async ($, on) => {
+  expect(await passed($, on, { timeout: 9_000 }, answer(0, '{"ms": 40000}'))).toBe(9_000)
+})
+test('待ち時間の指定が無いときは、既定の 2 分より延ばさない', async ($, on) => {
+  expect(await passed($, on, {}, answer(0, '{"ms": 290000}'))).toBe(120_000)
+})
+test('残り時間が分からなくても、コマンドは実行する', async ($, on) => {
+  expect(await passed($, on, { timeout: 9_000 }, answer(1, '', 'boom'))).toBe(9_000)
+})
+
+// 本文を流し、報告の印を付けた回数と、画面へ流れた文字を返す
+const spoken = async ($: any, on: any, pieces: string[], agentId?: string) => {
+  let marks = 0
+  on('session.info', () => ({ value: { transcriptPath: '/t.jsonl' } }))
+  on('process.run', (_: any, e: any) => { if (/said$/.test(e.argv[2])) marks++; return answer(0, '')() })
+  on('turn.step', async function* (_: any, e: any) {
+    for (const text of pieces) yield { kind: 'text', index: 0, text }
+    return { turnId: e.turnId, index: e.index, answer: pieces.join(''), toolUses: [], stopReason: 'end_turn', usage: null }
+  })
+  let shown = ''
+  for await (const c of $.turn.step({ turnId: 't', index: 0, model: 'm', messageCount: 1, ...(agentId ? { agentId } : {}) })) shown += c.text
+  return { marks, shown }
+}
+test('本文に進捗行が流れたら、報告の印を 1 回付け、本文はそのまま流す', async ($, on) => {
+  expect(await spoken($, on, [LINE.slice(0, 9), LINE.slice(9), '\n続き'])).toEqual({ marks: 1, shown: LINE + '\n続き' })
+})
+test('進捗行でない本文には印を付けない', async ($, on) => {
+  expect(await spoken($, on, ['読みます。'])).toEqual({ marks: 0, shown: '読みます。' })
+})
+test('委譲先が書いた進捗行は、利用者に見えないので数えない', async ($, on) => {
+  expect((await spoken($, on, [LINE], 'a1')).marks).toBe(0)
+})

@@ -1,9 +1,11 @@
-"""中間報告が途切れたら、進捗行を自分で作って利用者の画面へ出す。作業は止めない。
+"""中間報告が途切れたら、進捗行を自分で作って利用者の画面へ出す。担当が本文に報告するまで、次のツールも始めさせない（hold）。
 
 経緯: 2026-11-24〜12-26 は「報告が無ければ次のツールを deny」だった。止めても報告は画面に出ず
   （作業途中の本文は Claude Code が要約に変え、【進捗:】行が消える）、例外を足して無報告のまま通っていた。
   2026-12-26 利用者「作業を止めさせなくても良いが自浄作用が働かないことが許せない。一番許せないのは報告がないこと。例外なんて認めない」
   → 仕組みが自分で補う。
+  2026-12-27 利用者「中間報告をするというのが私の与えた指示だろ」「私は絶対を求める」→ 自動の行に加えて、本文の報告が無ければ止める。
+    要約に変わった行は報告に数えない。1 行書けば再開する。例外の回数・時間は設けない（11〜12 月は例外を足して素通りした）。
 
 呼ばれる所:
   - mod「progress-report」のタイマー（作業中 10 秒ごと。引数 band）→ 入力欄のすぐ上の帯に常に最新の行。間隔ごとに会話欄へも 1 行。
@@ -37,6 +39,8 @@ from pathlib import Path
 TAIL_KB = 4096
 DEFAULT_INTERVAL = 300.0
 MIN_INTERVAL = 30.0
+HOLD_AT = 2 / 3   # 本文の報告から上限のこの割合を過ぎたら、次のツールを始めさせない
+SAID_FOR = 20.0   # 画面に流れた行（said の印）を、記録に載るまでの間だけ報告とみなす秒数
 LEAD = 10.0   # タイマーは 10 秒ごと。間隔「以内」に出すため、その分だけ早めに出す
 EST_RE = re.compile(r"(?:【\s*)?見積(?:もり)?[：:]\s*(\d+(?:\.\d+)?)\s*分")
 END_MARK = "実測:"
@@ -268,7 +272,7 @@ def watch_error() -> str:
 
 
 def _state(tp: Path, kind: str) -> Path:
-    """会話ごとの印。auto=見える経路で最後に出した時刻 / pre=hook で最後に出した時刻 / timer=タイマーが最後に来た時刻 / est=進行中の見積の控え。"""
+    """会話ごとの印。auto=見える経路で最後に出した時刻 / pre=hook で最後に出した時刻 / timer=タイマーが最後に来た時刻 / est=進行中の見積の控え / said=担当の本文に進捗行が流れた時刻。"""
     return Path.home() / ".claude" / f"progress-{kind}-{tp.stem}"
 
 
@@ -319,14 +323,52 @@ def nudge(data: dict) -> str:
     tp = Path(str(data.get("transcript_path") or ""))
     if data.get("agent_id") or not tp.is_file():   # 委譲先の本文は利用者に見えない。報告するのは本線
         return ""
-    now, s = time.time(), scan(tail_lines(tp))
-    if s["last"] is None:
+    got = _own_gap(tp)
+    if got is None or got[0] < got[1] / 2:
         return ""
-    limit, gap = interval_of(kept_est(tp, s)), now - max(s["last"], s["own"])
-    if gap < limit / 2:
-        return ""
+    gap, limit, s = got
     return (f"[progress-report] 本文の中間報告から {gap:.0f} 秒（上限 {limit:.0f} 秒）。次のツールより先に、この行だけを本文に書く（文を足すと画面で要約に変わり、行が消えることがある）:\n"
-            f"{progress_line(tp, s, now)}\n1 回の処理は {limit / 2:.0f} 秒以内に区切る")
+            f"{progress_line(tp, s, time.time())}\n1 回の処理は {limit / 2:.0f} 秒以内に区切る")
+
+
+def _own_gap(tp: Path) -> tuple[float, float, dict] | None:
+    """(本文の報告からの秒数, 上限の秒数, scan の結果)。まだ何も読めなければ None。"""
+    s = scan(tail_lines(tp))
+    if s["last"] is None:
+        return None
+    now = time.time()
+    try:   # 記録は数秒遅れる（2026-12-27 実測: 書いた 5 秒後も未記録で、書いたのに止めた）。要約に変わった行は、この猶予の後で数えなくなる
+        said = _state(tp, "said").stat().st_mtime
+    except OSError:
+        said = 0.0
+    own = max(s["last"], s["own"], said if now - said < SAID_FOR else 0.0)
+    return now - own, interval_of(kept_est(tp, s)), s
+
+
+def hold(data: dict, wait: float = 4.0) -> str:
+    """本文の報告が上限の 2/3 まで無ければ、ツールを始めさせない理由を返す。残り 1/3 は cap_ms がツールの待ち時間に使う。
+    ツールと同じ応答に書いた行は記録に遅れて載ることがあるので、wait 秒まで読み直す。"""
+    tp = Path(str(data.get("transcript_path") or ""))
+    if data.get("agent_id") or not tp.is_file():
+        return ""
+    end = time.time() + wait
+    while True:
+        got = _own_gap(tp)
+        if got is None or got[0] < got[1] * HOLD_AT:
+            return ""
+        if time.time() >= end:
+            break
+        time.sleep(0.2)
+    gap, limit, s = got
+    return (f"[progress-report] 本文の中間報告が {gap:.0f} 秒出ていない（上限 {limit:.0f} 秒）ので、このツールを始めなかった。"
+            f"次の行だけを本文に書き、同じツールをもう一度呼ぶ（文を足すと要約に変わり、報告に数えない）:\n{progress_line(tp, s, time.time())}")
+
+
+def cap_ms(data: dict) -> int | None:
+    """コマンドを待ってよい時間（ミリ秒）。上限までの残りから 5 秒を引く。超えた分は Claude Code が裏で続け、担当は先に報告できる。"""
+    tp = Path(str(data.get("transcript_path") or ""))
+    got = _own_gap(tp) if tp.is_file() else None
+    return None if got is None else max(int((got[1] - got[0] - 5) * 1000), 5000)
 
 
 def auto_line(data: dict, timer: bool = False) -> str:
@@ -344,6 +386,10 @@ if __name__ == "__main__":   # band = mod のタイマー（標準入力に {"tr
     if sys.argv[1:] == ["band"]:
         text, is_due = report(payload, timer=True)
         print(json.dumps({"line": text, "log": is_due}, ensure_ascii=False))
+    elif sys.argv[1:] == ["cap"]:
+        print(json.dumps({"ms": cap_ms(payload)}))
+    elif sys.argv[1:] == ["said"]:
+        _state(Path(payload["transcript_path"]), "said").touch()
     else:
         out = auto_line(payload, timer=True)
         if out:

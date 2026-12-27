@@ -576,12 +576,15 @@ expect_contains "中間報告: ツール出力だけで画面に出ていない�
 expect_contains "中間報告: タイマーが動いていない会話ではそのことを画面に出す" "タイマーがこの会話で動いていない" "$OUT"
 expect_absent "中間報告: 見張りが配布元どおりなら点検の知らせは出さない" "配布元と違う" "$OUT"
 pg_log c1 1; expect_contains "中間報告: hook の記録に行があっても報告に数えない（折りたたまれて見えない）" "【進捗:" "$(pg_pre c1)"
-OUT=$(pg_pre c1); expect_empty "中間報告: 自分で出した直後は重ねて出さない" "$OUT" "$?"
+OUT=$(pg_pre c1); expect_absent "中間報告: 自分で出した直後は、画面用の行を重ねて出さない" "systemMessage" "$OUT"
+expect_contains "中間報告: 担当が本文に書くまで、次のツールを始めさせない" '"permissionDecision": "deny"' "$OUT"
+printf '{"transcript_path":"%s"}' "$PG/c1.jsonl" | HOME="$PG" python3 "$PG/.claude/hooks/progress_report_gate.py" said
+OUT=$(pg_pre c1); expect_empty "中間報告: 担当の本文に行が流れたら、次のツールを通す" "$OUT" "$?"
 pg_band() { printf '{"transcript_path":"%s"}' "$PG/$1.jsonl" | HOME="$PG" python3 "$PG/.claude/hooks/progress_report_gate.py" band; }
 expect_contains "中間報告: hook が先に出しても、タイマーは会話欄にも出す" '"log": true' "$(pg_band c1)"
 expect_contains "中間報告: 間隔の途中でも、入力欄の上の行は出し続ける" '"line": "【進捗:' "$(pg_band c1)"
 pg_log c2 1; grep -v 見積 "$PG/c2.jsonl" > "$PG/c3.jsonl"   # 見積の行が、読む範囲（記録の末尾）から流れた会話
-OUT=$(pg_pre c3); expect_empty "中間報告: 見積がどこにも無ければ既定の 300 秒まで出さない" "$OUT" "$?"
+OUT=$(pg_pre c3); expect_absent "中間報告: 見積がどこにも無ければ、画面用の行は既定の 300 秒まで出さない" "systemMessage" "$OUT"
 printf '{"name":"x","est":5,"n":1,"start":0}' > "$PG/.claude/metering-state-c3.json"
 expect_contains "中間報告: 見積の行が流れても、計測が保存した見積の間隔（5 分なら 60 秒）で出す" "【進捗:" "$(pg_pre c3)"
 OUT=$(printf '{"prompt":"直して"}' | pg reset); expect_empty "見張りの点検: 配布元どおりなら発言時に何も出さない" "$OUT" "$?"

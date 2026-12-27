@@ -3,6 +3,8 @@ import type { Register } from 'claude-code'
 
 // 判定と行の文面は progress_report_gate.py だけが持つ。ここは作業中 10 秒ごとに呼んで見える場所に出すだけ
 const REPORT = ['/bin/sh', '-c', 'exec python3 "$HOME/.claude/hooks/progress_report_gate.py" band']
+const CAP = [...REPORT.slice(0, 2), REPORT[2]!.replace(/band$/, 'cap')]
+const SAID = [...REPORT.slice(0, 2), REPORT[2]!.replace(/band$/, 'said')]
 const line = atom({ plugin: 'progress-report', key: 'line' } as const, null)
 
 export const register: Register = on => {
@@ -29,6 +31,46 @@ export const register: Register = on => {
       }
     })
     return next(e)
+  })
+
+  // 会話の記録は数秒遅れるので、担当の本文に進捗行が流れた時点で印を付ける。無いと、書いた直後のツールまで止まる
+  on('turn.step', async function* ($, e, next) {
+    if (e.agentId) return yield* next(e)
+    let text = ''
+    const stream = next(e)
+    for (;;) {
+      const step = await stream.next()
+      if (step.done) return step.value
+      if (step.value.kind === 'text') {
+        text += step.value.text
+        if (/【進捗:[^】]*】/.test(text)) {
+          text = ''
+          try {
+            const { transcriptPath } = await $.session.info()
+            const { exitCode, stderr } = await $.process.run(SAID, { stdin: JSON.stringify({ transcript_path: transcriptPath }) })
+            if (exitCode !== 0) throw new Error(stderr.trim().split('\n').pop())
+          } catch (err) {
+            $.ui.log(`[progress-report] 報告した時刻を控えられない: ${err}`)
+          }
+        }
+      }
+      yield step.value
+    }
+  })
+
+  // 1 つのコマンドが報告の間隔をまたがないよう、待つ時間を残り時間までにする。超えた分は Claude Code が裏で続ける
+  on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
+    if (e.agentId || e.run_in_background) return next(e)
+    let ms: number | null = null
+    try {
+      const { transcriptPath } = await $.session.info()
+      const { exitCode, stdout, stderr } = await $.process.run(CAP, { stdin: JSON.stringify({ transcript_path: transcriptPath }) })
+      if (exitCode !== 0) throw new Error(stderr.trim().split('\n').pop())
+      ms = (JSON.parse(stdout) as { ms: number | null }).ms
+    } catch (err) {
+      $.ui.log(`[progress-report] コマンドの待ち時間を区切れなかった: ${err}`)
+    }
+    return next(ms === null ? e : { ...e, timeout: Math.min(e.timeout ?? 120_000, ms) })
   })
 
   // ツール実行の行は折りたたまれて中の知らせが見えないので、折りたたまれない入力欄のすぐ上に出す
