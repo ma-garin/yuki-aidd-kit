@@ -195,21 +195,22 @@ def main() -> int:
         # 機械が書いた発言（サブエージェントの報告・ワークフローの完了通知・hook の差し戻し）ではターンを区切らない。
         # 区切ると委譲待ちの途中で経過が 0 に戻り、reply-language が見積との乖離を誤判定して偽の予実を履歴に積む
         # （2026-09-23 に 3 回。instruction-guard.py の MACHINE_MARKERS と同じ印で見分ける）
+        prompt, payload = "", {}
+        try:
+            # 手で叩いたとき（TTY・閉じない stdin）に入力待ちで固まらないよう、読めるときだけ読む
+            if not sys.stdin.isatty() and select.select([sys.stdin], [], [], 0.5)[0]:
+                payload = json.load(sys.stdin)
+                prompt = payload.get("prompt") or ""
+        except (json.JSONDecodeError, ValueError, AttributeError, OSError):
+            prompt = ""
         try:
             sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
-            import progress_report_gate
-            err = progress_report_gate.watch_error()
+            import progress_report_gate as gate
+            err = "\n".join(filter(None, (gate.watch_error(), gate.timer_error(pathlib.Path(str(payload.get("transcript_path") or ""))))))
         except Exception as e:  # noqa: BLE001  点検の不具合で発言は止めないが、黙って消さない
             err = f"[progress-report] 見張りの点検が動いていない: {e}"
         if err:
             print(json.dumps({"systemMessage": err}, ensure_ascii=False))
-        prompt = ""
-        try:
-            # 手で叩いたとき（TTY・閉じない stdin）に入力待ちで固まらないよう、読めるときだけ読む
-            if not sys.stdin.isatty() and select.select([sys.stdin], [], [], 0.5)[0]:
-                prompt = json.load(sys.stdin).get("prompt") or ""
-        except (json.JSONDecodeError, ValueError, AttributeError, OSError):
-            prompt = ""
         if isinstance(prompt, str) and any(m in prompt for m in MACHINE_MARKERS):
             return 0
         old = load()

@@ -1,1 +1,1 @@
-{ "name": "progress-report", "version": "8.7.0", "description": "作業中に中間報告が途切れたら、【進捗:…】行を会話欄に自動で出す" }
+{ "name": "progress-report", "version": "8.7.0", "description": "作業中は入力欄のすぐ上に最新の【進捗:…】行を出し続け、間隔ごとに会話欄にも残す", "types": "./types/index.d.ts" }

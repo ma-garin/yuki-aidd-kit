@@ -548,21 +548,21 @@ OUT=$(printf '{"hook_event_name":"Stop","stop_hook_active":false,"last_assistant
 expect_eq "Stop: 同じ主張の差し戻しが2回続いた3回目は exit 0" "0" "$RC"
 expect_absent "Stop: 3回目は decision block を出さない" '"decision": "block"' "$OUT"
 expect_contains "Stop: 3回目は additionalContext に警告だけ残す" "完了主張の照合" "$(ig_reason "$OUT")"
-# --- 中間報告の見張り: 画面に出した行だけを報告に数える・導入先だけの変更を画面に出す（2026-12-26 重大インシデントの再発防止） ---
+# --- 中間報告の見張り: 見える経路（タイマー）が自分で出した行だけを報告に数える・導入先だけの変更を画面に出す（2026-12-26・27 重大インシデントの再発防止） ---
 PG="$TMP/pg"; mkdir -p "$PG/.claude/hooks" "$PG/.claude/skills/progress-report/hooks"
 cp "$HOOKS/progress_report_gate.py" "$HOOKS/tool-timer.py" "$PG/.claude/hooks/"
 cp "$KIT_DIR/03_ClaudeCode/mods/progress-report/hooks/hooks.json" "$KIT_DIR/03_ClaudeCode/mods/progress-report/hooks/register.ts" "$PG/.claude/skills/progress-report/hooks/"
 cp "$HOOKS/settings.json" "$PG/.claude/settings.json"
 pg() { HOME="$PG" AIDD_TOOL_TIME="$PG/t.json" python3 "$PG/.claude/hooks/tool-timer.py" "$1"; }
-pg_log() { # 会話名, 画面に出した記録を付けるか(1/0): 見積 10 分（間隔 120 秒）を 300 秒前に出し、100 秒前に metering の出力がある会話
+pg_log() { # 会話名, 画面に出した記録を付けるか(1/0): 見積 10 分（間隔 120 秒）を 260 秒前に出し、100 秒前に metering の出力がある会話
   python3 - "$PG/$1.jsonl" "$2" <<'PY'
 import json, sys, time
 from datetime import datetime, timezone
 now, line = time.time(), "【進捗:順調 | 経過時間：3分（00:00） | 終了:00:10 | タスク数:1/3】"
 def e(ago, **k):
     return json.dumps({"timestamp": datetime.fromtimestamp(now - ago, timezone.utc).isoformat().replace("+00:00", "Z"), **k}, ensure_ascii=False)
-rows = [e(310, type="user", message={"content": "直して"}),
-        e(300, type="assistant", message={"content": [{"type": "text", "text": "見積もり：10分（00:10）"}]}),
+rows = [e(270, type="user", message={"content": "直して"}),
+        e(260, type="assistant", message={"content": [{"type": "text", "text": "見積もり：10分（00:10）"}]}),
         e(100, type="user", message={"content": [{"type": "tool_result", "content": line}]})]
 if sys.argv[2] == "1":
     rows.append(e(100, type="attachment", attachment={"type": "hook_system_message", "hookName": "PostToolUse:Bash", "content": line}))
@@ -575,7 +575,11 @@ pg_log c0 0; OUT=$(pg_pre c0)
 expect_contains "中間報告: ツール出力だけで画面に出ていない行は数えず、自動の行を出す" "【進捗:" "$OUT"
 expect_contains "中間報告: タイマーが動いていない会話ではそのことを画面に出す" "タイマーがこの会話で動いていない" "$OUT"
 expect_absent "中間報告: 見張りが配布元どおりなら点検の知らせは出さない" "配布元と違う" "$OUT"
-pg_log c1 1; OUT=$(pg_pre c1); expect_empty "中間報告: 画面に出した記録があれば間隔内は重ねて出さない" "$OUT" "$?"
+pg_log c1 1; expect_contains "中間報告: hook の記録に行があっても報告に数えない（折りたたまれて見えない）" "【進捗:" "$(pg_pre c1)"
+OUT=$(pg_pre c1); expect_empty "中間報告: 自分で出した直後は重ねて出さない" "$OUT" "$?"
+pg_band() { printf '{"transcript_path":"%s"}' "$PG/$1.jsonl" | HOME="$PG" python3 "$PG/.claude/hooks/progress_report_gate.py" band; }
+expect_contains "中間報告: hook が先に出しても、タイマーは会話欄にも出す" '"log": true' "$(pg_band c1)"
+expect_contains "中間報告: 間隔の途中でも、入力欄の上の行は出し続ける" '"line": "【進捗:' "$(pg_band c1)"
 pg_log c2 1; grep -v 見積 "$PG/c2.jsonl" > "$PG/c3.jsonl"   # 見積の行が、読む範囲（記録の末尾）から流れた会話
 OUT=$(pg_pre c3); expect_empty "中間報告: 見積がどこにも無ければ既定の 300 秒まで出さない" "$OUT" "$?"
 printf '{"name":"x","est":5,"n":1,"start":0}' > "$PG/.claude/metering-state-c3.json"
