@@ -239,8 +239,9 @@ def progress_line(tp: Path, s: dict, now: float) -> str:
         if r.returncode == 0 and r.stdout.startswith(PROGRESS_MARK):
             return r.stdout.strip()
     since = s["prompt"] or s["last"] or now
+    est = "未計測" if s["est"] is None else f"{s['est']:g}分"
     return (f"【進捗:作業中 | 経過時間：{(now - since) / 60:.0f}分（{datetime.fromtimestamp(now, JST):%H:%M}） | "
-            "終了:未計測 | タスク数:未計測】")
+            f"見積時間：{est} | 終了:未計測 | タスク数:未計測】")
 
 
 WATCHED = ("hooks/progress_report_gate.py", "hooks/tool-timer.py",

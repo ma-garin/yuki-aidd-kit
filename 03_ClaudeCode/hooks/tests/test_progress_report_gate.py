@@ -189,6 +189,7 @@ def test_overdue_tool_reports_by_itself_and_is_held(tmp_path):
     tp = _overdue_transcript(tmp_path)
     d = json.loads(_pre(tmp_path, tp))
     assert d["systemMessage"].startswith("【進捗:作業中 | 経過時間：15分（") and d["hookSpecificOutput"]["permissionDecision"] == "deny"
+    assert " | 見積時間：10分 | 終了:" in d["systemMessage"]   # 2026-12-27 利用者「１行常に出すなら見積もり時間もだせ」
     again = json.loads(_pre(tmp_path, tp))
     assert "systemMessage" not in again and again["hookSpecificOutput"]["permissionDecision"] == "deny"
 
