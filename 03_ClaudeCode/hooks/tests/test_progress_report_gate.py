@@ -290,3 +290,22 @@ def test_dead_timer_is_shown_on_next_prompt(tmp_path):
                          input=json.dumps({"prompt": "続けて", "transcript_path": str(tp)}),
                          env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "AIDD_TOOL_TIME": str(tmp_path / "t.json")}).stdout
     assert "タイマーがこの会話で動いていない" in json.loads(out)["systemMessage"]
+
+
+def test_estimate_written_only_in_text_survives_scrolling_out_until_end_line(tmp_path):
+    # 本文だけの見積（10 分 → 120 秒）が読む範囲の外へ流れても 300 秒に戻らない。終了行で戻る
+    import time
+    tp, now = tmp_path / "s1.jsonl", time.time()
+    auto = tmp_path / ".claude" / "progress-auto-s1"
+    head = user(now - 900, "直して")
+
+    def due(*rows, ago=200):
+        tp.write_text("\n".join([head, *rows]) + "\n")
+        auto.parent.mkdir(exist_ok=True)
+        auto.write_text(str(now - ago))
+        return _band(tmp_path, tp)["log"]
+
+    assert due(asst(now - 890, "見積もり：10分（12:00）"))
+    assert due()   # 見積の行が流れた後
+    assert not due(asst(now - 100, "【見積:10分 | 実測:9分 | 開始:12:00 | 終了:12:09 | 作業時間記録:成功】"), ago=50)
+    assert not due()   # 終了行も流れた後は既定の 300 秒

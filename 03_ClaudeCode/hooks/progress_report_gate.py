@@ -137,12 +137,13 @@ def clock_error(line: str, ts: float) -> str | None:
 
 def scan(lines: list[str]) -> dict:
     """{est: 進行中の見積分 or None, last: 利用者の最後の発言（無ければ読めた最初の時刻）, clock: 最後の報告の時刻の誤り or None, clock_at: その時刻,
-    prompt: 利用者の最後の発言 or None}"""
+    prompt: 利用者の最後の発言 or None, ended: 読んだ範囲の最後の見積が終了行で閉じたか}"""
     prompt: float | None = None
     est: float | None = None
     last: float | None = None
     clock: str | None = None
     clock_at = 0.0
+    ended = False
     for line in lines:
         if not any(k in line for k in ('"assistant"', '"user"')):
             continue
@@ -162,7 +163,8 @@ def scan(lines: list[str]) -> dict:
         out = _metering_report(e)
         if out:
             for m in METERING_EST.finditer(out):
-                est = None if m.group(2) == "実測" else float(m.group(1))
+                ended = m.group(2) == "実測"
+                est = None if ended else float(m.group(1))
             continue
         if e.get("type") != "assistant":
             continue
@@ -173,12 +175,12 @@ def scan(lines: list[str]) -> dict:
                 if PROGRESS_MARK in ln or (END_MARK in ln and "【" in ln) or re.search(r"【\s*見積[：:]", ln):
                     clock, clock_at = clock_error(ln, ts), ts
                 if END_MARK in ln and "【" in ln:
-                    est = None
+                    est, ended = None, True
                     continue
                 m = EST_RE.search(ln)
                 if m:
-                    est = float(m.group(1))
-    return {"est": est, "last": last, "clock": clock, "clock_at": clock_at, "prompt": prompt}
+                    est, ended = float(m.group(1)), False
+    return {"est": est, "last": last, "clock": clock, "clock_at": clock_at, "prompt": prompt, "ended": ended}
 
 
 def saved_est(tp: Path) -> float | None:
@@ -188,6 +190,21 @@ def saved_est(tp: Path) -> float | None:
         return float(json.loads((Path.home() / ".claude" / f"metering-state-{tp.stem}.json").read_text(encoding="utf-8"))["est"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
+
+
+def kept_est(tp: Path, s: dict) -> float | None:
+    """進行中の見積。読めた見積は会話ごとに控え、行が読む範囲の外へ流れても間隔を保つ。終了行で控えを消す。
+    metering.py に登録せず本文だけに書いた見積も対象（2026-12-27）。"""
+    kept = _state(tp, "est")
+    if s["est"] is not None:
+        kept.write_text(str(s["est"]), encoding="utf-8")
+        return s["est"]
+    if s["ended"]:
+        kept.unlink(missing_ok=True)
+    try:
+        return float(kept.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return saved_est(tp)
 
 
 def interval_of(est: float | None) -> float:
@@ -248,7 +265,7 @@ def watch_error() -> str:
 
 
 def _state(tp: Path, kind: str) -> Path:
-    """会話ごとの印。auto=見える経路で最後に出した時刻 / pre=hook で最後に出した時刻 / timer=タイマーが最後に来た時刻。"""
+    """会話ごとの印。auto=見える経路で最後に出した時刻 / pre=hook で最後に出した時刻 / timer=タイマーが最後に来た時刻 / est=進行中の見積の控え。"""
     return Path.home() / ".claude" / f"progress-{kind}-{tp.stem}"
 
 
@@ -281,8 +298,7 @@ def report(data: dict, timer: bool) -> tuple[str, bool]:
         except ValueError:
             shown = 0.0
         now, s = time.time(), scan(tail_lines(tp))
-        if s["est"] is None:
-            s["est"] = saved_est(tp)
+        s["est"] = kept_est(tp, s)
         due = overdue(s, now, shown, LEAD)
         if due:
             f.seek(0)
