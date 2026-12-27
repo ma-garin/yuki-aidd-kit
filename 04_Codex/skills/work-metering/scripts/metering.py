@@ -142,8 +142,9 @@ def cmd_mid(args: list[str]) -> int:
         mark, finish = "前倒し", start + est * 60
     else:
         mark, finish = "順調", start + est * 60
-    s["last_mid"] = time.time()
-    save_json(state_file(), s)
+    if args:   # 自動の中間報告は 10 秒ごとに来る。保存すると、同時に走る begin・end・mid k の結果を古い値で上書きする
+        s["last_mid"] = time.time()
+        save_json(state_file(), s)
     print(f"【進捗:{mark} | 経過時間：{elapsed:.0f}分（{hhmm(time.time())}） | 終了:{hhmm(finish)} | タスク数:{k}/{n}】")
     return 0
 

@@ -26,15 +26,17 @@ def user(t, text):
 
 def test_overdue_after_interval_from_estimate():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）\n目的: …")]
-    assert not g.overdue(g.scan(lines), T0 + 5 + 119)          # 間隔 120 秒以内は出さない
-    assert g.overdue(g.scan(lines), T0 + 5 + 121)
+    assert not g.overdue(g.scan(lines), T0 + 119)              # 発言から間隔 120 秒以内は出さない
+    assert g.overdue(g.scan(lines), T0 + 121)
 
 
-def test_progress_line_resets_the_clock():
-    lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
-             asst(T0 + 100, f"【進捗:順調 | 経過時間：2分（{_jst(T0 + 100)}） | 終了:12:00 | タスク数:1/3】")]
-    assert not g.overdue(g.scan(lines), T0 + 215)
-    assert g.overdue(g.scan(lines), T0 + 225)
+def test_line_in_text_or_hook_record_is_not_a_report():
+    # 2026-12-27 の事故の再発防止: 本文・ツール出力・hook の記録のどれに行があっても、画面に見えた証拠にならない
+    mid = f"【進捗:順調 | 経過時間：2分（{_jst(T0 + 100)}） | 終了:12:00 | タスク数:1/3】"
+    lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"), asst(T0 + 100, mid), *metering(T0 + 100, mid)]
+    assert not g.overdue(g.scan(lines), T0 + 119)
+    assert g.overdue(g.scan(lines), T0 + 121)
+    assert not g.overdue(g.scan(lines), T0 + 121, shown=T0 + 110)   # 自分で出した行だけを数える
 
 
 def test_plain_text_without_report_line_does_not_reset():
@@ -45,8 +47,8 @@ def test_plain_text_without_report_line_does_not_reset():
 def test_end_line_closes_estimate_and_falls_back_to_default():
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
              asst(T0 + 60, f"【見積:10分 | 実測:1分 | 開始:11:00 | 終了:{_jst(T0 + 60)} | 作業時間記録:成功】")]
-    assert not g.overdue(g.scan(lines), T0 + 60 + 299)         # 見積なしの既定 300 秒
-    assert g.overdue(g.scan(lines), T0 + 60 + 301)
+    assert not g.overdue(g.scan(lines), T0 + 299)         # 見積なしの既定 300 秒
+    assert g.overdue(g.scan(lines), T0 + 301)
 
 
 def test_no_estimate_uses_default_from_user_prompt():
@@ -77,10 +79,10 @@ def test_fabricated_clock_in_progress_line_is_denied_until_corrected():
     wrong = _jst(T0 + 100 + 180)                       # 実際より 3 分先の時刻を書いた
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
              asst(T0 + 100, f"【進捗:順調 | 経過時間：2分（{wrong}） | 終了:12:00 | タスク数:1/3】")]
-    assert g.overdue(g.scan(lines), T0 + 110)
-    right = _jst(T0 + 120)
-    lines.append(asst(T0 + 120, f"【進捗:順調 | 経過時間：2分（{right}） | 終了:12:00 | タスク数:1/3】"))
-    assert not g.overdue(g.scan(lines), T0 + 125)
+    assert g.overdue(g.scan(lines), T0 + 105)
+    right = _jst(T0 + 110)
+    lines.append(asst(T0 + 110, f"【進捗:順調 | 経過時間：2分（{right}） | 終了:12:00 | タスク数:1/3】"))
+    assert not g.overdue(g.scan(lines), T0 + 115)
 
 
 def test_projected_times_are_not_checked():
@@ -110,22 +112,6 @@ def metering(t, text):
     return [tool_result(t, text), shown(t, text)]
 
 
-def test_metering_output_without_screen_record_is_not_a_report():
-    # 2026-12-20 の例外の再発防止: 出力に行があっても、画面に出した記録が無ければ報告に数えない
-    mid = "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"
-    lines = [asst(T0, "見積もり：10分（00:10）"), tool_result(T0 + 100, mid)]
-    assert g.overdue(g.scan(lines), T0 + 121)
-    assert not g.overdue(g.scan(lines + [shown(T0 + 100, mid)]), T0 + 121)
-    assert g.overdue(g.scan(lines + [shown(T0 + 100, "別の知らせ")]), T0 + 121)
-
-
-def test_metering_output_resets_clock_when_text_is_missing_from_transcript():
-    # 記録に本文が残らなくても、metering の【進捗】を取った時刻から間隔を数える
-    lines = [asst(T0, "見積もり：10分（00:10）"), *metering(T0 + 100, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】")]
-    assert not g.overdue(g.scan(lines), T0 + 100 + 119)
-    assert g.overdue(g.scan(lines), T0 + 100 + 121)
-
-
 def test_ordinary_tool_result_does_not_reset_clock():
     lines = [asst(T0, "見積もり：10分（00:10）"), tool_result(T0 + 100, "PASS=10 / FAIL=0 【進捗:順調】は行頭ではない")]
     assert g.overdue(g.scan(lines), T0 + 121)
@@ -139,23 +125,20 @@ def test_slash_command_counts_as_user_prompt():
 def test_reestimate_and_end_are_read_from_metering_output():
     # 本文の再見積が記録に残らなくても、metering reest の出力で間隔が広がり、end の出力で見積が終わる
     lines = [asst(T0, "見積もり：5分（00:05）"), *metering(T0 + 50, "【見積：20分 | 開始:00:00 | 終了:00:20 | タスク数：3】")]
-    assert not g.overdue(g.scan(lines), T0 + 50 + 239)
-    assert g.overdue(g.scan(lines), T0 + 50 + 241)
+    assert not g.overdue(g.scan(lines), T0 + 239)
+    assert g.overdue(g.scan(lines), T0 + 241)
     ended = lines + [*metering(T0 + 60, "【見積:5分 | 実測:1分（00:01） | 開始:00:00 | 終了:00:01 | 作業時間記録:成功】")]
-    assert not g.overdue(g.scan(ended), T0 + 60 + 299)
-    assert g.overdue(g.scan(ended), T0 + 60 + 301)
+    assert not g.overdue(g.scan(ended), T0 + 299)
+    assert g.overdue(g.scan(ended), T0 + 301)
 
 
-def test_clock_error_is_cleared_by_metering_output():
-    # 訂正の本文が記録に残らなくても、metering を実行すれば解除される（止まり続けない）
+def test_clock_error_is_cleared_by_shown_line():
+    # 時刻を間違えた報告は、正しい行を画面に出すまで直し続ける。次の発言だけでは解除しない
     wrong = _jst(T0 + 100 + 420)
     lines = [user(T0, "直して"), asst(T0 + 5, "見積もり：10分（12:00）"),
-             asst(T0 + 100, f"【進捗:順調 | 経過時間：2分（{wrong}） | 終了:12:00 | タスク数:1/3】")]
-    assert g.overdue(g.scan(lines), T0 + 110)
-    lines.append(user(T0 + 115, "続けて"))   # 次の発言だけでは解除しない
+             asst(T0 + 100, f"【進捗:順調 | 経過時間：2分（{wrong}） | 終了:12:00 | タスク数:1/3】"), user(T0 + 115, "続けて")]
     assert g.overdue(g.scan(lines), T0 + 118)
-    lines.extend(metering(T0 + 120, "【進捗:順調 | 経過時間：2分（00:02） | 終了:00:10 | タスク数:1/3】"))
-    assert not g.overdue(g.scan(lines), T0 + 125)
+    assert not g.overdue(g.scan(lines), T0 + 125, shown=T0 + 120)
 
 
 def _post(tmp_path, response):
@@ -211,11 +194,6 @@ def test_long_command_is_not_stopped(tmp_path):
     assert "deny" not in _pre(tmp_path, _overdue_transcript(tmp_path), tool="Bash", command="pytest", timeout=580000)
 
 
-def test_metering_call_does_not_get_a_second_line(tmp_path):
-    cmd = "python3 ~/.agents/skills/work-metering/scripts/metering.py mid 2"
-    assert _pre(tmp_path, _overdue_transcript(tmp_path), tool="Bash", command=cmd) == ""
-
-
 def test_timer_and_parallel_tools_report_once(tmp_path):
     import subprocess
     tp, gate = _overdue_transcript(tmp_path), Path(__file__).resolve().parents[1] / "progress_report_gate.py"
@@ -232,7 +210,7 @@ def test_transcript_without_prompt_or_report_still_reports():
 
 
 def test_wrong_clock_is_corrected_once():
-    s = {"est": 10.0, "last": T0, "clock": "ずれている", "prompt": None}
+    s = {"est": 10.0, "last": T0, "clock": "ずれている", "clock_at": T0, "prompt": None}
     assert g.overdue(s, T0 + 1) and not g.overdue(s, T0 + 3, shown=T0 + 2)
 
 
@@ -281,6 +259,34 @@ def test_missing_wiring_mod_or_pin_is_shown(tmp_path):
 def test_dead_timer_is_shown_and_live_timer_is_not(tmp_path):
     tp = _overdue_transcript(tmp_path)
     assert "タイマーがこの会話で動いていない" in json.loads(_pre(tmp_path, tp))["systemMessage"]
-    (tmp_path / ".claude" / "progress-auto-s1").write_text("")
+    (tmp_path / ".claude" / "progress-pre-s1").write_text("")
     (tmp_path / ".claude" / "progress-timer-s1").touch()
     assert "タイマー" not in json.loads(_pre(tmp_path, tp))["systemMessage"]
+
+
+def _band(tmp_path, tp):
+    import subprocess
+    gate = Path(__file__).resolve().parents[1] / "progress_report_gate.py"
+    out = subprocess.run([sys.executable, str(gate), "band"], input=json.dumps({"transcript_path": str(tp)}), check=True,
+                         capture_output=True, text=True, timeout=20, env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"})
+    return json.loads(out.stdout)
+
+
+def test_band_always_has_a_line_and_hook_does_not_silence_it(tmp_path):
+    # 2026-12-27 の事故の再発防止: 見えない経路（hook）が先に出しても、見える経路は自分の間隔で出す
+    tp = _overdue_transcript(tmp_path)
+    assert _pre(tmp_path, tp)
+    first, second = _band(tmp_path, tp), _band(tmp_path, tp)
+    assert first["log"] and not second["log"]
+    assert first["line"].startswith("【進捗:") and second["line"].startswith("【進捗:")
+
+
+def test_dead_timer_is_shown_on_next_prompt(tmp_path):
+    import subprocess
+    tp = _overdue_transcript(tmp_path)
+    _pre(tmp_path, tp)   # hook は動いたがタイマーは一度も来ていない
+    hook = Path(__file__).resolve().parents[1] / "tool-timer.py"
+    out = subprocess.run([sys.executable, str(hook), "reset"], capture_output=True, text=True, timeout=20,
+                         input=json.dumps({"prompt": "続けて", "transcript_path": str(tp)}),
+                         env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "AIDD_TOOL_TIME": str(tmp_path / "t.json")}).stdout
+    assert "タイマーがこの会話で動いていない" in json.loads(out)["systemMessage"]
