@@ -197,6 +197,7 @@ def test_overdue_tool_reports_by_itself_and_is_held(tmp_path):
 def test_long_command_runs_after_report(tmp_path):
     tp = _overdue_transcript(tmp_path)
     with open(tp, "a", encoding="utf-8") as f:
+        f.write("\n" + tool_result(time.time(), "【進捗:順調 | 経過時間：15分】"))
         f.write("\n" + asst(time.time(), "【進捗:順調 | 経過時間：15分】"))
     assert "deny" not in _pre(tmp_path, tp, tool="Bash", command="pytest", timeout=580000)
     assert json.loads((tmp_path / "t.json").read_text())["inflight"]   # 所要時間の記録まで進む
@@ -324,7 +325,7 @@ def test_author_is_told_to_report_before_interval_runs_out(tmp_path, monkeypatch
     monkeypatch.setattr(g.Path, "home", lambda: tmp_path)
     (tmp_path / ".claude").mkdir()
     tp, now = tmp_path / "s.jsonl", time.time()
-    lines = [user(now - 200, "直して"), asst(now - 199, "見積もり：10分（12:00）")]
+    lines = [user(now - 200, "直して"), asst(now - 199, "見積もり：10分（12:00）"), tool_result(now - 198, "【進捗:順調 | 経過時間：2分】")]
     tp.write_text("\n".join([*lines, asst(now - 70, "【進捗:順調 | 経過時間：2分】")]), encoding="utf-8")
     told = g.nudge({"transcript_path": str(tp)})
     assert "上限 120 秒" in told and "\n【進捗:" in told
@@ -337,7 +338,8 @@ def _log(tmp_path, monkeypatch, *lines):
     monkeypatch.setenv("HOME", str(tmp_path))
     (tmp_path / ".claude").mkdir(exist_ok=True)
     tp = tmp_path / "hold.jsonl"
-    tp.write_text("\n".join(lines), encoding="utf-8")
+    issued = tool_result(time.time() - 89, "【進捗:順調 | 経過時間：2分】")   # 計測が出した行
+    tp.write_text("\n".join([lines[0], issued, *lines[1:]]), encoding="utf-8")
     return {"transcript_path": str(tp)}
 
 
@@ -387,6 +389,27 @@ def test_said_mark_counts_only_until_recorded(tmp_path, monkeypatch):
     old = now - g.SAID_FOR - 1
     os.utime(tmp_path / ".claude" / "progress-said-hold", (old, old))
     assert g.hold(data, wait=0)
+
+
+def test_guessed_line_is_not_counted_as_report(tmp_path, monkeypatch):
+    # 2026-12-27: 担当が時刻を推測して書いた 3 本が、どれも報告に数えられた。計測が出した行の写しだけを数える
+    now = time.time()
+    head = [user(now - 90, "直して"), asst(now - 89, "見積もり：10分（12:00）")]
+    line = "【進捗:順調 | 経過時間：{}分（{}） | 見積時間：10分 | 終了:12:00 | タスク数:1/3】"
+    guessed, ahead, real = line.format(3, _jst(now)), line.format(4, _jst(now + 180)), line.format(1, _jst(now))
+    assert g.hold(_log(tmp_path, monkeypatch, *head, asst(now - 1, guessed)), wait=0)
+    assert g.hold(_log(tmp_path, monkeypatch, *head, tool_result(now - 2, ahead), asst(now - 1, ahead)), wait=0)
+    assert g.hold(_log(tmp_path, monkeypatch, *head, shown(now - 2, real), asst(now - 1, real)), wait=0) == ""
+
+
+def test_auto_line_does_not_add_time_of_previous_work(tmp_path, monkeypatch):
+    # 2026-12-27: 終えたばかりの作業の 21 分が、次の作業の経過時間として画面に出た
+    monkeypatch.setattr(g.Path, "home", lambda: tmp_path)
+    lines = [user(T0, "直して"), asst(T0 + 1, "見積もり：40分（12:00）"),
+             asst(T0 + 1246, "【見積:40分 | 実測:21分 | 開始:12:00 | 終了:12:21 | 作業時間記録:成功】")]
+    assert "経過時間：0分" in g.progress_line(tmp_path / "s.jsonl", g.scan(lines), T0 + 1260)
+    lines.append(asst(T0 + 1300, "見積もり：30分（12:51）"))
+    assert "経過時間：2分" in g.progress_line(tmp_path / "s.jsonl", g.scan(lines), T0 + 1420)
 
 
 def test_cap_ends_before_limit(tmp_path, monkeypatch):
