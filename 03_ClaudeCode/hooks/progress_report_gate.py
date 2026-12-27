@@ -45,6 +45,7 @@ LEAD = 10.0   # タイマーは 10 秒ごと。間隔「以内」に出すため
 EST_RE = re.compile(r"(?:【\s*)?見積(?:もり)?[：:]\s*(\d+(?:\.\d+)?)\s*分")
 END_MARK = "実測:"
 PROGRESS_MARK = "【進捗:"
+PROGRESS_LINE = re.compile(r"【進捗:[^】\n]*】")
 
 
 def tail_lines(path: Path) -> list[str]:
@@ -141,7 +142,9 @@ def clock_error(line: str, ts: float) -> str | None:
 
 def scan(lines: list[str]) -> dict:
     """{est: 進行中の見積分 or None, last: 利用者の最後の発言（無ければ読めた最初の時刻）, clock: 最後の報告の時刻の誤り or None, clock_at: その時刻,
-    prompt: 利用者の最後の発言 or None, ended: 読んだ範囲の最後の見積が終了行で閉じたか, own: 担当が本文に進捗行を最後に書いた時刻}"""
+    prompt: 利用者の最後の発言 or None, ended: 読んだ範囲の最後の見積が終了行で閉じたか, own: 担当が本文に進捗行を最後に書いた時刻,
+    start: 最後に見積を始めたか閉じた時刻 or None}
+    own に数えるのは、計測か hook が出した行の写しで、時刻も合うものだけ（2026-12-27: 推測で書いた行が 3 本とも報告に数えられた）。"""
     prompt: float | None = None
     est: float | None = None
     last: float | None = None
@@ -149,8 +152,10 @@ def scan(lines: list[str]) -> dict:
     clock_at = 0.0
     ended = False
     own = 0.0
+    start: float | None = None
+    issued: set[str] = set()
     for line in lines:
-        if not any(k in line for k in ('"assistant"', '"user"')):
+        if not any(k in line for k in ('"assistant"', '"user"', PROGRESS_MARK)):
             continue
         try:
             e = json.loads(line)
@@ -158,6 +163,8 @@ def scan(lines: list[str]) -> dict:
             continue
         if not isinstance(e, dict) or e.get("isSidechain"):
             continue
+        if e.get("type") != "assistant":
+            issued.update(PROGRESS_LINE.findall(line))
         ts = _ts(e)
         if ts is None:
             continue
@@ -169,6 +176,7 @@ def scan(lines: list[str]) -> dict:
         if out:
             for m in METERING_EST.finditer(out):
                 ended = m.group(2) == "実測"
+                start = ts if ended or est is None else start
                 est = None if ended else float(m.group(1))
             continue
         if e.get("type") != "assistant":
@@ -176,18 +184,19 @@ def scan(lines: list[str]) -> dict:
         texts = [b.get("text", "") for b in (e.get("message") or {}).get("content") or []
                  if isinstance(b, dict) and b.get("type") == "text"]
         for t in texts:
-            if PROGRESS_MARK in t:
+            if any(ln in issued and not clock_error(ln, ts) for ln in PROGRESS_LINE.findall(t)):
                 own = ts
             for ln in t.splitlines():
                 if PROGRESS_MARK in ln or (END_MARK in ln and "【" in ln) or re.search(r"【\s*見積[：:]", ln):
                     clock, clock_at = clock_error(ln, ts), ts
                 if END_MARK in ln and "【" in ln:
-                    est, ended = None, True
+                    est, ended, start = None, True, ts
                     continue
                 m = EST_RE.search(ln)
                 if m:
+                    start = ts if est is None else start
                     est, ended = float(m.group(1)), False
-    return {"est": est, "last": last, "clock": clock, "clock_at": clock_at, "prompt": prompt, "ended": ended, "own": own}
+    return {"est": est, "last": last, "clock": clock, "clock_at": clock_at, "prompt": prompt, "ended": ended, "own": own, "start": start}
 
 
 def saved_est(tp: Path) -> float | None:
@@ -238,7 +247,7 @@ def progress_line(tp: Path, s: dict, now: float) -> str:
             continue
         if r.returncode == 0 and r.stdout.startswith(PROGRESS_MARK):
             return r.stdout.strip()
-    since = s["prompt"] or s["last"] or now
+    since = max(s["prompt"] or 0.0, s["start"] or 0.0) or s["last"] or now   # 前の作業の時間を足さない
     est = "未計測" if s["est"] is None else f"{s['est']:g}分"
     return (f"【進捗:作業中 | 経過時間：{(now - since) / 60:.0f}分（{datetime.fromtimestamp(now, JST):%H:%M}） | "
             f"見積時間：{est} | 終了:未計測 | タスク数:未計測】")
@@ -362,7 +371,7 @@ def hold(data: dict, wait: float = 4.0) -> str:
         time.sleep(0.2)
     gap, limit, s = got
     return (f"[progress-report] 本文の中間報告が {gap:.0f} 秒出ていない（上限 {limit:.0f} 秒）ので、このツールを始めなかった。"
-            f"次の行だけを本文に書き、同じツールをもう一度呼ぶ（文を足すと要約に変わり、報告に数えない）:\n{progress_line(tp, s, time.time())}")
+            f"次の行だけを本文に書き、同じツールをもう一度呼ぶ（文を足すと要約に変わり、報告に数えない。数字を書き換えた行も数えない）:\n{progress_line(tp, s, time.time())}")
 
 
 def cap_ms(data: dict) -> int | None:
