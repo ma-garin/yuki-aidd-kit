@@ -1,6 +1,7 @@
 """中間報告の自動補完（progress_report_gate）。出す場合と出さない場合の両方を確かめる。"""
 import json
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -309,3 +310,17 @@ def test_estimate_written_only_in_text_survives_scrolling_out_until_end_line(tmp
     assert due()   # 見積の行が流れた後
     assert not due(asst(now - 100, "【見積:10分 | 実測:9分 | 開始:12:00 | 終了:12:09 | 作業時間記録:成功】"), ago=50)
     assert not due()   # 終了行も流れた後は既定の 300 秒
+
+
+def test_author_is_told_to_report_before_interval_runs_out(tmp_path, monkeypatch):
+    # 2026-12-27: 自動の行が出ていても、本文の報告が途切れれば担当に書く行を渡す。委譲先には渡さない
+    monkeypatch.setattr(g.Path, "home", lambda: tmp_path)
+    (tmp_path / ".claude").mkdir()
+    tp, now = tmp_path / "s.jsonl", time.time()
+    lines = [user(now - 200, "直して"), asst(now - 199, "見積もり：10分（12:00）")]
+    tp.write_text("\n".join([*lines, asst(now - 70, "【進捗:順調 | 経過時間：2分】")]), encoding="utf-8")
+    told = g.nudge({"transcript_path": str(tp)})
+    assert "上限 120 秒" in told and "\n【進捗:" in told
+    assert g.nudge({"transcript_path": str(tp), "agent_id": "a1"}) == ""
+    tp.write_text("\n".join([*lines, asst(now - 50, "【進捗:順調 | 経過時間：2分】")]), encoding="utf-8")
+    assert g.nudge({"transcript_path": str(tp)}) == ""
