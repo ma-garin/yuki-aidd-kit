@@ -33,8 +33,13 @@ MACHINE_MARKERS = ("[Subagent hand-back]", "<task-notification>", "<agent-messag
 
 # 記録先。AIDD_TOOL_TIME で差し替えられる（回帰テストが稼働中セッションの計測を壊さないため。
 # テストは $HOOKS を直接叩くので、既定のままだと reset-session や rm で実データが消える）
-_FILE = pathlib.Path(os.environ.get("AIDD_TOOL_TIME")
-                     or pathlib.Path(__file__).resolve().parent.parent / "tool-time.json")
+_SHARED = pathlib.Path(os.environ.get("AIDD_TOOL_TIME")
+                       or pathlib.Path(__file__).resolve().parent.parent / "tool-time.json")
+# 経過の起点は会話ごとに分ける。1 ファイルを共用すると、別の会話の発言で起点が動き、偽の過大見積が履歴に積まれる
+# （2026-12-27 18:21:36 に実際に起きた）。予実の履歴だけは会話をまたいで学ぶので _SHARED に残す
+_SID = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+_FILE = (_SHARED if os.environ.get("AIDD_TOOL_TIME") or not _SID
+         else _SHARED.parent / "state" / f"tool-time-{pathlib.Path(_SID).name}.json")
 # total_* はターン単位（UserPromptSubmit の reset で 0 に戻る）。session_* は通算で、
 # reset では消えない（複数ターンにまたがる作業の実測を出すため。2026-09-22 の残課題）
 _EMPTY = {"total_sec": 0.0, "count": 0, "inflight": {}, "since": None, "window_start": None, "open": False,
@@ -42,9 +47,9 @@ _EMPTY = {"total_sec": 0.0, "count": 0, "inflight": {}, "since": None, "window_s
 HISTORY_MAX = 20   # 直近 20 ターン分の予実。これより古いものは捨てる（傾向が変わるため）
 
 
-def load() -> dict:
+def load(path: pathlib.Path = _FILE) -> dict:
     try:
-        data = json.loads(_FILE.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return dict(_EMPTY, inflight={})
     if not isinstance(data, dict):
@@ -56,9 +61,10 @@ def load() -> dict:
     return data
 
 
-def save(data: dict) -> None:
+def save(data: dict, path: pathlib.Path = _FILE) -> None:
     try:
-        _FILE.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
     except OSError:
         pass
 
@@ -184,14 +190,14 @@ def main() -> int:
             return 0
         if est <= 0:
             return 0
-        data = load()
+        data = load(_SHARED)
         h = [x for x in data.get("history", []) if isinstance(x, list) and len(x) == 2]
         h.append([est, act])
         data["history"] = h[-HISTORY_MAX:]
-        save(data)
+        save(data, _SHARED)
     elif cmd == "factor":
         # 見積の校正係数＝実測 / 見積 の中央値。3 件未満は出さない（当てにならない）
-        h = [x for x in load().get("history", []) if isinstance(x, list) and len(x) == 2 and x[0] > 0]
+        h = [x for x in load(_SHARED).get("history", []) if isinstance(x, list) and len(x) == 2 and x[0] > 0]
         if len(h) < 3:
             print("")
             return 0

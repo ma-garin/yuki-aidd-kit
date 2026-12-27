@@ -171,7 +171,9 @@ def section(sc: dict, st: dict) -> tuple[bool, bool]:   # (見積あり, 完了�
 
 def running_agents(sc: dict) -> list[str]:
     out, spare = [], len(sc["notes"])
-    inflight = loads(read(Path(os.environ.get("AIDD_TOOL_TIME") or HERE.parent / "tool-time.json"))).get("inflight") or {}
+    sid = Path(os.environ.get("CLAUDE_CODE_SESSION_ID", "")).name   # 置き場所は tool-timer.py の _FILE と同じ
+    own = HERE.parent / "state" / f"tool-time-{sid}.json" if sid else HERE.parent / "tool-time.json"
+    inflight = loads(read(Path(os.environ.get("AIDD_TOOL_TIME") or own))).get("inflight") or {}
     for aid, bg in sc["agents"]:
         res = sc["results"].get(aid)
         if res is None or aid in inflight:
