@@ -124,15 +124,22 @@ def main() -> int:
     # 各ツールの所要時間を足すと、H-4 の並列委譲で実際の 30 倍が出る
     if cmd == "pre":
         payload = read_payload()
-        # 中間報告が途切れていたら、作業は止めずに進捗行を利用者の画面へ出す（2026-12-26 利用者指示）
+        # 中間報告が途切れていたら進捗行を利用者の画面へ出し、本文の報告が無ければツールを始めさせない（2026-12-27 利用者指示）
+        held = ""
         try:
             sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
             import progress_report_gate
             line = progress_report_gate.auto_line(payload)
+            held = progress_report_gate.hold(payload)
         except Exception as e:  # noqa: BLE001  報告の不具合で作業は止めないが、黙って消さない
             line = f"[progress-report] 自動の中間報告が動いていない: {e}"
-        if line:
-            print(json.dumps({"systemMessage": line}, ensure_ascii=False))
+        out = {"systemMessage": line} if line else {}
+        if held:
+            out["hookSpecificOutput"] = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": held}
+        if out:
+            print(json.dumps(out, ensure_ascii=False))
+        if held:   # 始まらないツールは計測に数えない
+            return 0
         data = load()
         if data["since"] is None:
             data["since"] = time.time()
