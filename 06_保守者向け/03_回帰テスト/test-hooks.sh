@@ -676,6 +676,17 @@ for pair in "10 9" "10 11" "10 10"; do python3 "$TT" record $pair; done
 OUT=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"進めて"}' | python3 "$HOOKS/prompt-priority.py")
 expect_contains "UserPromptSubmit: 一致していれば補正を促さない" "ほぼ一致" "$(cg_ctx "$OUT")"
 export AIDD_TOOL_TIME="$TMP/tool-time.json"   # 以降のテストのために既定へ戻す
+# 会話ごとの起点: 別の会話の発言で経過が 0 に戻ると、偽の過大見積になる（2026-12-27 18:21:36 に発生）
+mkdir -p "$TMP/tt2/hooks"; cp "$TT" "$TMP/tt2/hooks/"
+tts() { local sid="$1"; shift; env -u AIDD_TOOL_TIME CLAUDE_CODE_SESSION_ID="$sid" python3 "$TMP/tt2/hooks/tool-timer.py" "$@"; }
+printf '{"prompt":"やって"}' | tts A reset >/dev/null
+printf '{"tool_name":"Bash","tool_use_id":"a1"}' | tts A pre >/dev/null
+printf '{"tool_name":"Bash","tool_use_id":"a1"}' | tts A post >/dev/null
+python3 -c "import json,sys,time;f=sys.argv[1];d=json.load(open(f));d['since']=time.time()-300;d['open']=False;json.dump(d,open(f,'w'))" "$TMP/tt2/state/tool-time-A.json"
+printf '{"prompt":"別の会話"}' | tts B reset >/dev/null
+expect_eq "tool-timer: 別の会話の発言で経過が 0 に戻らない" "1" "$(python3 -c "print(1 if 4.9<=float('$(tts A elapsed)')<=5.5 else 0)")"
+for _ in 1 2 3; do tts A record 10 5; done
+expect_contains "tool-timer: 予実の履歴は会話をまたいで使う" "0.50 3" "$(tts B factor)"
 OUT=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"中間報告をしなさい。今すぐに。"}' | python3 "$HOOKS/prompt-priority.py")
 expect_contains "UserPromptSubmit: 「今すぐ」「報告」を含む発言に優先の注入" "作業より優先" "$(cg_ctx "$OUT")"
 OUT=$(printf '{"hook_event_name":"UserPromptSubmit","prompt":"次は S3 を進めて"}' | python3 "$HOOKS/prompt-priority.py"); RC=$?

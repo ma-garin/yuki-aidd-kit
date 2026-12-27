@@ -365,10 +365,10 @@ def hold(data: dict, wait: float = 4.0) -> str:
 
 
 def cap_ms(data: dict) -> int | None:
-    """コマンドを待ってよい時間（ミリ秒）。上限までの残りから 5 秒を引く。超えた分は Claude Code が裏で続け、担当は先に報告できる。"""
+    """コマンドを待ってよい時間（ミリ秒）。上限までの残りから 25 秒（裏に回してから担当が書くまでの実測 18 秒＋余り）を引く。超えた分は Claude Code が裏で続け、担当は先に報告できる。"""
     tp = Path(str(data.get("transcript_path") or ""))
     got = _own_gap(tp) if tp.is_file() else None
-    return None if got is None else max(int((got[1] - got[0] - 5) * 1000), 5000)
+    return None if got is None else max(int((got[1] - got[0] - 25) * 1000), 5000)
 
 
 def auto_line(data: dict, timer: bool = False) -> str:

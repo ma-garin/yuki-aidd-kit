@@ -61,8 +61,14 @@ test('コマンドの待ち時間を、報告までの残りに縮める', async
 test('もともと短い待ち時間は延ばさない', async ($, on) => {
   expect(await passed($, on, { timeout: 9_000 }, answer(0, '{"ms": 40000}'))).toBe(9_000)
 })
-test('待ち時間の指定が無いときは、既定の 2 分より延ばさない', async ($, on) => {
-  expect(await passed($, on, {}, answer(0, '{"ms": 290000}'))).toBe(120_000)
+test('待ち時間の指定が無く、既定の 2 分が残りに収まるなら、入力を変えない', async ($, on) => {
+  expect(await passed($, on, {}, answer(0, '{"ms": 290000}'))).toBe(undefined)
+})
+test('待ち時間の指定が無くても、残りが 2 分より短ければ縮める', async ($, on) => {
+  expect(await passed($, on, {}, answer(0, '{"ms": 95000}'))).toBe(95_000)
+})
+test('縮めた値での出し直しは、残りが少し減っていても変えない', async ($, on) => {
+  expect(await passed($, on, { timeout: 95_000 }, answer(0, '{"ms": 80000}'))).toBe(95_000)
 })
 test('残り時間が分からなくても、コマンドは実行する', async ($, on) => {
   expect(await passed($, on, { timeout: 9_000 }, answer(1, '', 'boom'))).toBe(9_000)

@@ -391,7 +391,7 @@ def test_said_mark_counts_only_until_recorded(tmp_path, monkeypatch):
 def test_cap_ends_before_limit(tmp_path, monkeypatch):
     now = time.time()
     data = _log(tmp_path, monkeypatch, user(now - 70, "直して"), asst(now - 69, "見積もり：10分（12:00）"))
-    assert 43_000 <= g.cap_ms(data) <= 45_000   # 120 − 70 − 5 秒
+    assert 23_000 <= g.cap_ms(data) <= 25_000   # 120 − 70 − 25 秒
 
 
 def test_pre_hook_denies_the_tool(tmp_path):

@@ -70,7 +70,8 @@ export const register: Register = on => {
     } catch (err) {
       $.ui.log(`[progress-report] コマンドの待ち時間を区切れなかった: ${err}`)
     }
-    return next(ms === null ? e : { ...e, timeout: Math.min(e.timeout ?? 120_000, ms) })
+    // 入力を変えると auto モードの審査が 1 回やり直しになり、出し直しでまた変えると拒否が確定する。20 秒以内の超過は変えずに通す
+    return next(ms === null || (e.timeout ?? 120_000) <= ms + 20_000 ? e : { ...e, timeout: ms })
   })
 
   // ツール実行の行は折りたたまれて中の知らせが見えないので、折りたたまれない入力欄のすぐ上に出す
